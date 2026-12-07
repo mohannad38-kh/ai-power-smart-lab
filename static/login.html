@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>دخول المشرف | Ai power</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; font-family: Cairo, system-ui, sans-serif; }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: 24px;
+      display: grid;
+      place-items: center;
+      color: #17231e;
+      background: radial-gradient(circle at 15% 10%, #ddd6fe, transparent 34rem), #f4f7f5;
+    }
+    main {
+      width: min(100%, 430px);
+      padding: 30px;
+      background: #fff;
+      border: 1px solid #d7e3dc;
+      border-radius: 22px;
+      box-shadow: 0 20px 50px -24px rgba(49,36,92,.35);
+    }
+    h1 { margin: 0 0 6px; font-size: 1.45rem; }
+    p { color: #52665e; line-height: 1.7; }
+    label { display: block; margin-top: 16px; font-weight: 700; font-size: .9rem; }
+    input {
+      width: 100%;
+      margin-top: 6px;
+      padding: 11px 12px;
+      border: 1px solid #d7e3dc;
+      border-radius: 11px;
+      font: inherit;
+    }
+    button {
+      width: 100%;
+      margin-top: 22px;
+      padding: 11px;
+      border: 0;
+      border-radius: 11px;
+      color: #fff;
+      background: #047857;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    #error { min-height: 1.5em; color: #b91c1c; font-size: .86rem; }
+    a { color: #5b21b6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>دخول المشرف</h1>
+    <p>المشاهدة متاحة للجميع. يلزم حساب المشرف لتعديل الجدول أو اعتماد/رفض المقترحات.</p>
+    <form id="loginForm">
+      <label for="username">اسم المستخدم</label>
+      <input id="username" name="username" autocomplete="username" required>
+      <label for="password">كلمة المرور</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">تسجيل الدخول</button>
+      <div id="error" role="alert"></div>
+    </form>
+    <a href="/">العودة إلى لوحة المحاكي</a>
+  </main>
+  <script>
+    const form = document.getElementById('loginForm');
+    const errorBox = document.getElementById('error');
+    let csrfToken = '';
+    fetch('/api/session')
+      .then(response => response.json())
+      .then(data => { csrfToken = data.csrf_token; })
+      .catch(() => { errorBox.textContent = 'تعذر الاتصال بالخادم.'; });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      errorBox.textContent = '';
+      if (!csrfToken) {
+        errorBox.textContent = 'تعذر التحقق من الجلسة؛ أعد تحميل الصفحة.';
+        return;
+      }
+      try {
+        const response = await fetch('/api/login', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+          body: JSON.stringify({
+            username: document.getElementById('username').value,
+            password: document.getElementById('password').value
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          errorBox.textContent = data.error || 'تعذر تسجيل الدخول.';
+          return;
+        }
+        window.location.assign(data.redirect);
+      } catch (error) {
+        errorBox.textContent = 'تعذر الاتصال بالخادم. حاول مرة أخرى.';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ai power | المنصة الذكية لإدارة طاقة المختبرات الجامعية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f4f7f5;
+      --surface: #ffffff;
+      --surface-soft: #eef4f0;
+      --ink: #11221b;
+      --muted: #52665e;
+      --border: #d7e3dc;
+      --emerald: #059669;
+      --emerald-light: #d1fae5;
+      --amber: #d97706;
+      --amber-light: #fef3c7;
+      --sky: #0284c7;
+      --sky-light: #e0f2fe;
+      --rose: #dc2626;
+      --rose-light: #fee2e2;
+      --shadow: 0 10px 25px -5px rgba(17, 34, 27, 0.06), 0 4px 10px -4px rgba(17, 34, 27, 0.04);
+    }
+    * { box-sizing: border-box; font-family: 'Cairo', system-ui, sans-serif; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #e3f5ec 0%, var(--bg) 42%);
+      color: var(--ink);
+      padding: 24px 16px 48px;
+    }
+    .wrap { max-width: 1340px; margin: 0 auto; }
+
+    /* Top Hero Bar */
+    .hero {
+      background: linear-gradient(135deg, #064e3b 0%, #047857 60%, #0d9488 100%);
+      color: #fff;
+      border-radius: 22px;
+      padding: 24px 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 18px 35px -10px rgba(6, 78, 59, 0.35);
+      margin-bottom: 22px;
+    }
+    .hero h1 { margin: 0; font-size: 1.55rem; font-weight: 800; letter-spacing: -0.3px; }
+    .hero p { margin: 4px 0 0; opacity: 0.9; font-size: 0.92rem; }
+    .hero-badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .chip {
+      background: rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+
+    /* Navigation Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1.5px solid var(--border);
+      padding: 10px 20px;
+      border-radius: 14px;
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .tab-btn.active {
+      background: var(--emerald);
+      color: #fff;
+      border-color: var(--emerald);
+      box-shadow: 0 6px 16px rgba(5, 150, 105, 0.25);
+    }
+    .view-section { display: none; }
+    .view-section.active { display: block; animation: fadeIn 0.25s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* Control Strip */
+    .control-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    .ctrl-group label { display: block; font-size: 0.82rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+    select, input[type="range"] {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+
+    /* Live Agent Thought Box */
+    .agent-box {
+      background: var(--surface);
+      border-right: 6px solid var(--emerald);
+      border-radius: 16px;
+      padding: 16px 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .pulse-dot {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 0 6px var(--emerald-light);
+      flex-shrink: 0;
+    }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-title { font-size: 0.84rem; font-weight: 700; color: var(--muted); }
+    .kpi-num { font-size: 1.65rem; font-weight: 800; margin: 4px 0; }
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); }
+
+    /* Main Split */
+    .split-layout {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 980px) { .split-layout { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 1.12rem; font-weight: 800; }
+
+    /* Labs Grid */
+    .labs-wrap {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      gap: 12px;
+    }
+    .lab-tile {
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      background: #fff;
+      transition: transform 0.15s ease;
+    }
+    .lab-tile:hover { transform: translateY(-2px); }
+    .lab-tile.LECTURE_ACTIVE { border-color: #93c5fd; background: #f8fbff; }
+    .lab-tile.PRE_LECTURE_PREP { border-color: #fcd34d; background: #fffdf5; }
+    .lab-tile.IDLE_OPPORTUNITY { border-color: #6ee7b7; background: #f4fbf8; }
+
+    .lab-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .lab-name { font-weight: 800; font-size: 1.02rem; }
+    .tag { font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; }
+    .LECTURE_ACTIVE .tag { background: var(--sky-light); color: var(--sky); }
+    .PRE_LECTURE_PREP .tag { background: var(--amber-light); color: var(--amber); }
+    .IDLE_OPPORTUNITY .tag { background: var(--emerald-light); color: var(--emerald); }
+
+    .hw-icons { display: flex; gap: 6px; font-size: 0.75rem; color: var(--muted); margin: 6px 0; }
+    .proto-pill {
+      margin-top: 8px;
+      font-size: 0.72rem;
+      background: var(--surface-soft);
+      padding: 6px 8px;
+      border-radius: 8px;
+      color: var(--ink);
+      line-height: 1.45;
+    }
+
+    /* Approvals */
+    .hitl-card {
+      border: 1.5px solid #a7f3d0;
+      background: #f6fcf9;
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .btn {
+      border: none;
+      padding: 8px 16px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .btn-ok { background: var(--emerald); color: #fff; }
+    .btn-no { background: var(--rose-light); color: var(--rose); margin-right: 6px; }
+    .btn-ghost { background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.4); }
+
+    /* Interactive Matrix */
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th { background: var(--surface-soft); padding: 8px 6px; border: 1px solid var(--border); }
+    td { padding: 7px 5px; border: 1px solid var(--border); text-align: center; font-weight: 700; }
+    td.cell-1 { background: #0284c7; color: #fff; cursor: pointer; }
+    td.cell-0 { background: #f8fafc; color: #94a3b8; cursor: pointer; }
+    td.readonly { cursor: default; }
+
+    /* Hardware Blueprint Tab */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .arch-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .step-num {
+      display: inline-block;
+      background: var(--emerald-light);
+      color: var(--emerald);
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      margin-bottom: 8px;
+    }
+
+    .hero {
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(120deg, #17132b 0%, #31245c 55%, #087f70 120%);
+      border: 1px solid rgba(255,255,255,.18);
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      width: 260px;
+      height: 260px;
+      left: -60px;
+      top: -150px;
+      border-radius: 50%;
+      background: rgba(167,139,250,.24);
+      filter: blur(8px);
+      pointer-events: none;
+    }
+    .hero > * { position: relative; z-index: 1; }
+    .hero a { color: #fff; text-decoration: none; }
+    button:disabled { cursor: not-allowed; opacity: .58; }
+    .notice {
+      margin: 0 0 16px;
+      padding: 11px 14px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--muted);
+      font-size: .86rem;
+    }
+    .notice.error { color: #991b1b; border-color: #fecaca; background: #fef2f2; }
+    body {
+      background:
+        radial-gradient(ellipse at 10% 5%, rgba(167,139,250,.18), transparent 34rem),
+        radial-gradient(ellipse at 92% 20%, rgba(16,185,129,.12), transparent 30rem),
+        var(--bg);
+    }
+    .card, .kpi-card, .arch-step { transition: transform .18s ease, box-shadow .18s ease; }
+    .card:hover, .kpi-card:hover, .arch-step:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 16px 34px -12px rgba(49,36,92,.2);
+    }
+    .requirements-intro {
+      padding: 22px;
+      margin-bottom: 18px;
+      border-radius: 20px;
+      color: #fff;
+      background: linear-gradient(120deg, #20193d, #443276 70%, #087f70);
+      box-shadow: 0 16px 34px -14px rgba(49,36,92,.45);
+    }
+    .requirements-intro h2 { margin: 0 0 6px; font-size: 1.3rem; }
+    .requirements-intro p { margin: 0; color: rgba(255,255,255,.82); line-height: 1.75; }
+    .requirements-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 14px;
+    }
+    .requirement-card {
+      position: relative;
+      min-height: 178px;
+      padding: 18px;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }
+    .requirement-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 4px;
+      background: linear-gradient(90deg, #8b5cf6, #10b981);
+    }
+    .requirement-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    .requirement-num {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      border-radius: 11px;
+      color: #fff;
+      background: #31245c;
+      font-weight: 800;
+    }
+    .requirement-status {
+      padding: 4px 9px;
+      border-radius: 999px;
+      color: #7c4a03;
+      background: var(--amber-light);
+      font-size: .72rem;
+      font-weight: 800;
+    }
+    .requirement-status.ready { color: #047857; background: var(--emerald-light); }
+    .requirement-card h3 { margin: 12px 0 5px; font-size: 1rem; }
+    .requirement-card p { margin: 0; color: var(--muted); font-size: .84rem; line-height: 1.7; }
+    .checklist { display: grid; gap: 10px; }
+    .checklist label {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      background: #fff;
+      line-height: 1.65;
+      cursor: pointer;
+    }
+    .checklist input { margin-top: 6px; accent-color: var(--emerald); flex: 0 0 auto; }
+    .owner-footer { padding: 14px; color: var(--muted); text-align: center; font-size: .78rem; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <h1>Ai power — وكيل توازن الأحمال الذكي في المختبرات الجامعية</h1>
+      <p>تحويل جداول المحاضرات الفعلية (21 مختبراً × 4 أيام) إلى قرارات توفير طاقة وتجهيز استباقي آمن</p>
+    </div>
+    <div class="hero-badges">
+      <span class="chip">RoboCraft 2.0.0 | الاقتصاد الأخضر</span>
+      <span class="chip">إعداد: MOHANNAD وAbdalbast alzeen</span>
+      <span class="chip">محاكاة تفاعلية · بلا اتصال بالأجهزة</span>
+      <a class="chip" id="loginLink" href="/login">دخول المشرف</a>
+      <button class="btn btn-ghost" id="logoutButton" onclick="logoutAdmin()" hidden>تسجيل الخروج</button>
+      <button class="btn btn-ghost" id="resetButton" onclick="resetSimulator()" disabled title="دخول المشرف مطلوب">بدء جولة جديدة</button>
+    </div>
+  </div>
+  <div id="accessNotice" class="notice" role="status">المشاهدة عامة؛ يلزم دخول المشرف لتعديل الجدول أو اعتماد المقترحات.</div>
+  <div id="appNotice" class="notice error" role="alert" hidden></div>
+
+  <!-- Navigation Tabs -->
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('simTab', this)">1. لوحة المحاكي والوكيل الذكي</button>
+    <button class="tab-btn" onclick="switchTab('matrixTab', this)">2. مصفوفة المحاضرات التفاعلية (إكسل)</button>
+    <button class="tab-btn" onclick="switchTab('hwTab', this)">3. تصور التكامل المستقبلي</button>
+    <button class="tab-btn" onclick="switchTab('requirementsTab', this)">4. شروط التسليم والتحقق</button>
+  </div>
+
+  <!-- TAB 1: SIMULATOR -->
+  <div id="simTab" class="view-section active">
+    <div class="control-bar">
+      <div class="ctrl-group">
+        <label>اليوم الدراسي (حسب ملف الجدول)</label>
+        <select id="daySelect" onchange="evaluateAgent()">
+          <option value="Sunday">الأحد (Sunday)</option>
+          <option value="Monday">الإثنين (Monday)</option>
+          <option value="Tuesday">الثلاثاء (Tuesday)</option>
+          <option value="Wednesday">الأربعاء (Wednesday)</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <label>الوقت المحاكى (جرّب 08:15 للتجهيز الاستباقي)</label>
+        <select id="timeSelect" onchange="evaluateAgent()">
+          <option value="08:15" selected>08:15 — قبل محاضرات 08:30 بـ 15 دقيقة</option>
+          <option value="08:30">08:30 — أثناء انعقاد المحاضرات</option>
+          <option value="09:15">09:15 — قبل محاضرات 09:30 بـ 15 دقيقة</option>
+          <option value="11:45">11:45 — قبل محاضرات 12:00 بـ 15 دقيقة</option>
+          <option value="12:00">12:00 — فترة استراحة لبعض المختبرات</option>
+          <option value="14:45">14:45 — قبل محاضرات 15:00 بـ 15 دقيقة</option>
+          <option value="15:00">15:00 — نهاية الدوام في أغلب المختبرات</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <label>درجة الحرارة الخارجية: <span id="tempVal" style="color:var(--emerald);">32°C</span></label>
+        <input type="range" id="tempSlider" min="8" max="42" value="32" oninput="document.getElementById('tempVal').innerText=this.value+'°C'" onchange="evaluateAgent()">
+      </div>
+      <div class="ctrl-group">
+        <label>سياسة التكييف التلقائية</label>
+        <div id="hvacBadge" style="padding:9px 12px;border-radius:12px;background:var(--amber-light);color:var(--amber);font-weight:700;font-size:0.86rem;">
+          تبريد مسبق (مكيفان)
+        </div>
+      </div>
+    </div>
+
+    <div class="agent-box">
+      <div class="pulse-dot"></div>
+      <div id="agentNarrative" style="font-weight:700;font-size:0.96rem;line-height:1.6;">جاري تحليل جدول المختبرات...</div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-title">التوفير المقترح من الوكيل (Proposed)</div>
+        <div class="kpi-num" style="color:var(--amber);" id="kpiProp">0 kWh</div>
+        <div class="kpi-sub" id="kpiPropSub">0 JOD | 0 kg CO₂e</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">التوفير المعتمد داخل المحاكي</div>
+        <div class="kpi-num" style="color:var(--emerald);" id="kpiExec">0 kWh</div>
+        <div class="kpi-sub" id="kpiExecSub">0 JOD | 0 kg CO₂e</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">مختبرات قيد التجهيز قبل 15 دقيقة</div>
+        <div class="kpi-num" style="color:var(--sky);" id="kpiPrep">0 مختبر</div>
+        <div class="kpi-sub">إيقاظ حواسيب + شاشة + تكييف مسبق</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">نطاق النسخة الحالية</div>
+        <div class="kpi-num" style="color:var(--ink);">محاكاة فقط</div>
+        <div class="kpi-sub">لا اتصال بأجهزة فعلية · كل اقتراح يحتاج موافقة بشرية</div>
+      </div>
+    </div>
+
+    <div class="split-layout">
+      <div class="card">
+        <h2>حالة المختبرات الـ 21 في اللحظة الحالية</h2>
+        <div class="labs-wrap" id="labsContainer"></div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>بوابة الموافقة البشرية (Human-in-the-Loop)</h2>
+          <p style="margin:-8px 0 12px;font-size:0.82rem;color:var(--muted);">لا يطفئ الوكيل أي مختبر فارغ إلا بعد موافقة المشرف البشري:</p>
+          <div id="hitlContainer"></div>
+        </div>
+
+        <div class="card">
+          <h2>سجل التدقيق الحي (Audit Log)</h2>
+          <div id="auditContainer" style="font-size:0.82rem;color:var(--muted);">لم يتم اعتماد أي إجراء بعد.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: INTERACTIVE MATRIX -->
+  <div id="matrixTab" class="view-section">
+    <div class="card" style="overflow-x:auto;">
+      <h2>مصفوفة الجدول (انقر على أي خلية لتغييرها من فراغ إلى محاضرة أو العكس)</h2>
+      <p style="font-size:0.86rem;color:var(--muted);margin-top:-8px;">هذه البيانات مستخرجة آلياً من ألوان الخلايا في ملف الإكسل المعتمد. أي تعديل هنا ينعكس فوراً على قرارات الوكيل.</p>
+      <div id="matrixTable"></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: HARDWARE INTEGRATION BLUEPRINT -->
+  <div id="hwTab" class="view-section">
+    <div class="card">
+      <h2>تصور التكامل المستقبلي — غير مفعّل في هذه النسخة</h2>
+      <p style="color:var(--muted);font-size:0.92rem;line-height:1.7;">
+        هذه العناصر أمثلة تصميمية وليست اتصالات قائمة. المحاكي لا يرسل أوامر على الشبكة ولا يتحكم بأي جهاز. أي تجربة ميدانية تتطلب موافقة الجهة المالكة، وضوابط وصول واختبارات مستقلة:
+      </p>
+      <div class="arch-grid">
+        <div class="arch-step">
+          <span class="step-num">1. أجهزة الحاسوب (730 PC تقريباً)</span>
+          <h3>Wake-on-LAN &amp; Graceful Sleep</h3>
+          <p style="font-size:0.86rem;color:var(--muted);line-height:1.65;">
+            • تصور مستقبلي: قد يستخدم نظام معتمد <code>Wake-on-LAN</code> للتجهيز المسبق بعد التحقق من إعدادات الأجهزة.<br>
+            • أوامر السكون عن بعد تحتاج خدمة موثوقة ومصادقة وصلاحيات محدودة؛ هذه النسخة لا تنفذها.
+          </p>
+        </div>
+        <div class="arch-step">
+          <span class="step-num">2. وحدات التكييف (44 AC تقريباً)</span>
+          <h3>Smart IR Blaster / Wi-Fi Controller</h3>
+          <p style="font-size:0.86rem;color:var(--muted);line-height:1.65;">
+            • يمكن تقييم متحكم معتمد للأشعة تحت الحمراء أو <strong>MQTT</strong> بعد مراجعة أمن الشبكة وتوافق أجهزة التكييف.<br>
+            • درجات الحرارة المقترحة في المحاكي قيم افتراضية، ولا تقرأ حساساً أو ترسل أمراً.
+          </p>
+        </div>
+        <div class="arch-step">
+          <span class="step-num">3. الشاشات الذكية (Smart TVs)</span>
+          <h3>LAN Control / HDMI-CEC</h3>
+          <p style="font-size:0.86rem;color:var(--muted);line-height:1.65;">
+            • يعتمد أي تكامل على طراز الشاشة وسياسة الشبكة؛ يمكن دراسة واجهة <strong>LAN Control</strong> أو <strong>HDMI-CEC</strong> في بيئة اختبار معتمدة.
+          </p>
+        </div>
+        <div class="arch-step">
+          <span class="step-num">4. البنية التحتية الحرجة</span>
+          <h3>عزل وصلاحيات قبل التشغيل</h3>
+          <p style="font-size:0.86rem;color:var(--muted);line-height:1.65;">
+            • لا تملك هذه النسخة عناوين IP/MAC ولا تتصل بالسيرفرات. أي نشر ميداني يجب أن يستبعد الأنظمة الحرجة بقوائم سماح وصلاحيات شبكية فعلية ومراجعة مختصة.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="requirementsTab" class="view-section">
+        <div class="requirements-intro">
+          <h2>متطلبات التسليم — ستة عناصر أساسية</h2>
+          <p>هذه الصفحة تجمع الشروط المطلوبة وقائمة المراجعة قبل التسليم. العناصر التي تحتاج روابط أو تسجيل فيديو تبقى معلّمة بوضوح حتى تُستكمل؛ لا تُعدّ روابط التشغيل أو الفيديو متوفرة قبل إضافتها فعلياً.</p>
+        </div>
+        <div class="requirements-grid">
+          <article class="requirement-card">
+            <div class="requirement-top"><span class="requirement-num">1</span><span class="requirement-status">يضاف بعد النشر</span></div>
+            <h3>النموذج الشغّال</h3>
+            <p>رابط عام لتشغيل التطبيق، أو حزمة تشغيل محلية واضحة. هذا المشروع محاكي برمجي؛ لا يرسل أوامر إلى أجهزة مختبر حقيقية.</p>
+          </article>
+          <article class="requirement-card">
+            <div class="requirement-top"><span class="requirement-num">2</span><span class="requirement-status">يضاف رابط GitHub</span></div>
+            <h3>الكود أو ملف سير العمل</h3>
+            <p>رابط المستودع الكامل مع صلاحية الاطلاع للجنة، وملفات المصدر والبيانات اللازمة لإعادة تشغيل النسخة التجريبية.</p>
+          </article>
+          <article class="requirement-card">
+            <div class="requirement-top"><span class="requirement-num">3</span><span class="requirement-status ready">موجود — راجعه قبل التسليم</span></div>
+            <h3>تعليمات التشغيل (README)</h3>
+            <p>تتضمن المتطلبات، خطوات التثبيت والتشغيل، مدخلات التجربة المقترحة، والنتيجة المتوقعة. جرّبها من بيئة نظيفة قبل الإرسال.</p>
+          </article>
+          <article class="requirement-card">
+            <div class="requirement-top"><span class="requirement-num">4</span><span class="requirement-status ready">موجود — قابل للتوسعة</span></div>
+            <h3>الوصف التقني</h3>
+            <p>وثيقة من صفحتين على الأقل تشرح المعمارية والأدوات والخوارزمية، سبب الاختيارات، حدود المحاكي، التكلفة، وما لم يُنفّذ بعد.</p>
+          </article>
+          <article class="requirement-card">
+            <div class="requirement-top"><span class="requirement-num">5</span><span class="requirement-status ready">موثّق</span></div>
+            <h3>بيان مصدر البيانات</h3>
+            <p>يجب ذكر مصدر البيانات بوضوح وإثبات خلوّ النسخة المنشورة من البيانات الشخصية أو الحساسة. لا ترفع بيانات حقيقية دون إذن.</p>
+          </article>
+          <article class="requirement-card">
+            <div class="requirement-top"><span class="requirement-num">6</span><span class="requirement-status">الفيديو مطلوب</span></div>
+            <h3>فيديو قصير — أقل من 10 دقائق</h3>
+            <p>تسجيل شاشة حقيقي يوضح إدخال البيانات والنتيجة، ويعرض نقطة الموافقة البشرية. لا تستبدله بصور أو عرض مُعدّ مسبقاً.</p>
+          </article>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <h2>قائمة التحقق قبل التسليم</h2>
+          <div class="checklist">
+            <label><input type="checkbox">النموذج يعمل، وأحد أعضاء الفريق شغّله بنفسه باتباع تعليمات التشغيل.</label>
+            <label><input type="checkbox">رابط المستودع وملفات العمل متاحة للجنة دون طلب صلاحيات إضافية.</label>
+            <label><input type="checkbox">README يشرح المتطلبات والخطوات ومدخلات الاختبار والنتائج المتوقعة.</label>
+            <label><input type="checkbox">الوصف التقني لا يقل عن صفحتين ويذكر الأدوات والخوارزمية والقيود.</label>
+            <label><input type="checkbox">مصدر البيانات واضح، ولا تتضمن الملفات المنشورة بيانات شخصية حقيقية.</label>
+            <label><input type="checkbox">الفيديو أقل من 10 دقائق، تسجيل شاشة فعلي، ويُظهر إدخالاً وموافقة بشرية.</label>
+            <label><input type="checkbox">الفريق مستعد لجلسة فحص سريعة وتجربة مباشرة أمام اللجنة.</label>
+            <label><input type="checkbox">لم تتغير المشكلة أو نطاق الحل عن المرحلة الأولى دون موافقة خطية.</label>
+          </div>
+          <p style="font-size:.82rem;color:var(--muted);margin:14px 0 0;">علامات التحقق محلية في الصفحة الحالية ولا تُحفظ بعد إعادة تحميلها. أضف رابط النموذج والمستودع والفيديو بعد نشرها فعلياً.</p>
+        </div>
+  </div>
+  <footer class="owner-footer">إعداد: MOHANNAD وAbdalbast alzeen · © 2026 MOHANNAD · Ai power — رخصة MIT · نموذج توضيحي لا يتحكم بأجهزة فعلية</footer>
+</div>
+
+<script>
+  let scheduleData = null;
+  let adminState = {authenticated: false, csrf_token: ''};
+
+  function writeHeaders() {
+    return {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': adminState.csrf_token
+    };
+  }
+
+  function showError(message) {
+    const notice = document.getElementById('appNotice');
+    notice.innerText = message;
+    notice.hidden = !message;
+  }
+
+  async function refreshSession() {
+    const response = await fetch('/api/session');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'تعذر التحقق من الجلسة.');
+    adminState = data;
+    document.getElementById('loginLink').hidden = data.authenticated;
+    document.getElementById('logoutButton').hidden = !data.authenticated;
+    document.getElementById('resetButton').disabled = !data.authenticated;
+    document.getElementById('resetButton').title = data.authenticated ? '' : 'دخول المشرف مطلوب';
+    document.getElementById('accessNotice').innerText = data.authenticated
+      ? 'تم تسجيل دخول المشرف؛ يمكنك تعديل الجدول واتخاذ قرارات المحاكاة.'
+      : 'المشاهدة عامة؛ يلزم دخول المشرف لتعديل الجدول أو اعتماد المقترحات.';
+  }
+
+  function switchTab(tabId, btn) {
+    document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    btn.classList.add('active');
+  }
+
+  async function fetchSchedule() {
+    const res = await fetch('/api/schedule');
+    scheduleData = await res.json();
+    drawMatrix();
+  }
+
+  function drawMatrix() {
+    if (!scheduleData) return;
+    const day = document.getElementById('daySelect').value;
+    const times = scheduleData.times;
+    const labs = scheduleData.days[day];
+    let html = '<table><thead><tr><th>المختبر</th>' + times.map(t => `<th>${t}</th>`).join('') + '</tr></thead><tbody>';
+    for (const [labId, slots] of Object.entries(labs)) {
+      html += `<tr><td><strong>${labId}</strong></td>`;
+      slots.forEach((v, i) => {
+        const click = adminState.authenticated ? ` onclick="toggleCell('${day}','${labId}',${i})"` : '';
+        const readonly = adminState.authenticated ? '' : ' readonly';
+        html += `<td class="cell-${v}${readonly}"${click}>${v === 1 ? 'محاضرة' : 'فراغ'}</td>`;
+      });
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+    document.getElementById('matrixTable').innerHTML = html;
+  }
+
+  async function toggleCell(day, labId, slotIdx) {
+    const response = await fetch('/api/schedule/toggle', {
+      method: 'POST',
+      headers: writeHeaders(),
+      body: JSON.stringify({day, lab_id: labId, slot_idx: slotIdx})
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showError(data.error || 'تعذر تعديل الجدول.');
+      return;
+    }
+    showError('');
+    await fetchSchedule();
+    await evaluateAgent();
+  }
+
+  async function evaluateAgent() {
+    drawMatrix();
+    const day = document.getElementById('daySelect').value;
+    const time = document.getElementById('timeSelect').value;
+    const temp_c = document.getElementById('tempSlider').value;
+
+    const res = await fetch('/api/evaluate', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({day, time, temp_c})
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showError(data.error || 'تعذر تقييم الجدول.');
+      return;
+    }
+    showError('');
+
+    document.getElementById('agentNarrative').innerText = data.narrative;
+    document.getElementById('hvacBadge').innerText = data.hvac_policy.mode_ar;
+    document.getElementById('kpiProp').innerText = `${data.proposed_summary.saved_kwh} kWh`;
+    document.getElementById('kpiPropSub').innerText = `${data.proposed_summary.saved_jod} JOD | ${data.proposed_summary.saved_co2_kg} kg CO₂e`;
+
+    const prepN = data.labs.filter(l => l.status === 'PRE_LECTURE_PREP').length;
+    document.getElementById('kpiPrep').innerText = `${prepN} مختبر`;
+
+    renderExecuted(data.executed_savings, data.audit_logs);
+
+    document.getElementById('labsContainer').innerHTML = data.labs.map(l => `
+      <div class="lab-tile ${l.status}">
+        <div class="lab-head">
+          <span class="lab-name">${l.lab_id}</span>
+          <span class="tag">${l.status_ar}</span>
+        </div>
+        <div class="hw-icons">💻 ${l.pcs_count} | ❄️ ${l.ac_units} | ⚡ ${l.power_kw} kW</div>
+        <div style="font-size:0.78rem;line-height:1.45;">${l.note_ar}</div>
+        ${l.protocols ? `<div class="proto-pill">🔌 <strong>تصور بروتوكول مستقبلي:</strong> ${l.protocols.pcs_protocol}</div>` : ''}
+      </div>
+    `).join('');
+
+    const hitlDiv = document.getElementById('hitlContainer');
+    if (data.pending_approvals.length === 0) {
+      hitlDiv.innerHTML = '<div style="color:var(--muted);font-size:0.86rem;">جميع المختبرات إما في محاضرة نشطة أو قيد التجهيز الاستباقي.</div>';
+    } else {
+      hitlDiv.innerHTML = data.pending_approvals.slice(0, 6).map((item, idx) => `
+        <div class="hitl-card" id="hitl_${idx}">
+          <div style="font-weight:800;font-size:0.9rem;">${item.action_ar}</div>
+          <div style="font-size:0.8rem;color:var(--muted);margin:4px 0;">${item.reason_ar}</div>
+          <div style="font-size:0.8rem;color:var(--emerald);font-weight:700;margin-bottom:8px;">
+            الأثر المتوقع: ${item.impact.saved_kwh} kWh | ${item.impact.saved_jod} JOD | ${item.impact.saved_co2_kg} kg CO₂e
+          </div>
+          ${adminState.authenticated
+            ? `<button class="btn btn-ok" onclick='handleDecision("APPROVE", ${JSON.stringify(item.id)}, "hitl_${idx}")'>اعتماد في المحاكي</button>
+               <button class="btn btn-no" onclick='handleDecision("REJECT", ${JSON.stringify(item.id)}, "hitl_${idx}")'>رفض</button>`
+            : '<p style="font-size:.82rem;color:var(--muted);">سجّل دخول المشرف لاتخاذ القرار.</p>'}
+        </div>
+      `).join('');
+    }
+  }
+
+  async function handleDecision(decision, itemId, cardId) {
+    const day = document.getElementById('daySelect').value;
+    const time = document.getElementById('timeSelect').value;
+    const temp_c = document.getElementById('tempSlider').value;
+    const res = await fetch('/api/approve', {
+      method: 'POST',
+      headers: writeHeaders(),
+      body: JSON.stringify({decision, item_id: itemId, day, time, temp_c})
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showError(data.error || 'تعذر حفظ القرار.');
+      return;
+    }
+    showError('');
+    const card = document.getElementById(cardId);
+    if (card) {
+      card.style.opacity = '0.45';
+      card.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    }
+    renderExecuted(data.executed_savings, data.audit_logs);
+    await evaluateAgent();
+  }
+
+  function renderExecuted(exec, logs) {
+    document.getElementById('kpiExec').innerText = `${exec.kwh} kWh`;
+    document.getElementById('kpiExecSub').innerText = `${exec.jod} JOD | ${exec.co2_kg} kg CO₂e`;
+    const auditDiv = document.getElementById('auditContainer');
+    if (logs && logs.length > 0) {
+      auditDiv.innerHTML = logs.map(l => `
+        <div style="padding:7px 0;border-bottom:1px solid var(--border);">
+          <strong>[${l.timestamp}] ${l.lab_id}:</strong> ${l.action} — <span style="color:var(--emerald);font-weight:700;">${l.status}</span>
+        </div>
+      `).join('');
+    }
+  }
+
+  async function resetSimulator() {
+    if (!adminState.authenticated) return;
+    if (!window.confirm('بدء جولة جديدة وإعادة الجدول الافتراضي؟ سيبقى سجل الجولة السابقة محفوظاً.')) return;
+    const response = await fetch('/api/reset', {method: 'POST', headers: writeHeaders()});
+    const data = await response.json();
+    if (!response.ok) {
+      showError(data.error || 'تعذر بدء جولة جديدة.');
+      return;
+    }
+    showError('');
+    await fetchSchedule();
+    await evaluateAgent();
+  }
+
+  async function logoutAdmin() {
+    const response = await fetch('/api/logout', {method: 'POST', headers: writeHeaders()});
+    if (!response.ok) {
+      const data = await response.json();
+      showError(data.error || 'تعذر تسجيل الخروج.');
+      return;
+    }
+    window.location.reload();
+  }
+
+  async function initializePage() {
+    await refreshSession();
+    await fetchSchedule();
+    await evaluateAgent();
+  }
+
+  initializePage().catch(error => showError(error.message));
+</script>
+</body>
+</html>
