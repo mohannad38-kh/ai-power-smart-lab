@@ -1,9 +1,12 @@
 """Flask application for the public energy-scheduling demo."""
 
 import hmac
+import json
 import os
+import re
 import secrets
 from datetime import datetime, timedelta
+from uuid import UUID
 
 from dotenv import load_dotenv
 
@@ -14,15 +17,28 @@ from waitress import serve
 
 from src.agent import evaluate_all_labs, generate_narrative
 from src.config import LAB_IDS, PROJECT_ROOT, TIME_SLOTS
+from device_agent.token_utils import derive_device_token
 from src.database import (
     check_database,
+    claim_due_device_commands,
+    complete_device_command,
+    create_device_commands,
+    get_registered_device,
     initialize_database,
+    load_device_overview,
     load_run_summary,
     load_schedule,
+    register_device,
     reset_run,
     save_schedule,
     save_decision,
     toggle_schedule_slot,
+)
+from src.device_control import (
+    ALLOWED_ACTIONS,
+    JORDAN_TZ,
+    generate_admin_assistant_reply,
+    validate_command_schedule,
 )
 from src.excel_parser import load_schedule_from_excel, parse_interval_schedule
 
@@ -41,12 +57,65 @@ app.config.update(
 
 VALID_DAYS = {"Sunday", "Monday", "Tuesday", "Wednesday"}
 DEFAULT_SCHEDULE = load_schedule_from_excel()
-WRITE_ENDPOINTS = {"api_toggle_slot", "api_import_schedule", "api_approve", "api_reset", "api_logout"}
+WRITE_ENDPOINTS = {
+    "api_toggle_slot",
+    "api_import_schedule",
+    "api_approve",
+    "api_reset",
+    "api_logout",
+    "api_admin_assistant",
+    "api_admin_device_commands",
+}
+ADMIN_READ_ENDPOINTS = {"api_admin_devices"}
+DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+DEVICE_EVENT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+DEVICE_STATUS_FIELDS = {
+    "active_session",
+    "power_actions_enabled",
+    "power_policy",
+    "updates_enabled",
+    "wake_on_lan_enabled",
+    "last_update_attempt",
+    "reboot_required",
+}
 
 
 def request_body():
     body = request.get_json(silent=True)
     return body if isinstance(body, dict) else {}
+
+
+def device_api_authorized(device_id: str) -> bool:
+    master_token = os.getenv("DEVICE_AGENT_TOKEN", "").strip()
+    supplied_token = request.headers.get("Authorization", "")
+    if len(master_token) < 32:
+        return False
+    scoped_token = derive_device_token(master_token, device_id)
+    expected_header = f"Bearer {scoped_token}"
+    return hmac.compare_digest(supplied_token.encode("utf-8"), expected_header.encode("utf-8"))
+
+
+def device_api_unavailable(device_id: str):
+    if len(os.getenv("DEVICE_AGENT_TOKEN", "").strip()) < 32:
+        return jsonify({
+            "ok": False,
+            "error": "DEVICE_AGENT_TOKEN must be configured with at least 32 characters.",
+        }), 503
+    if not device_api_authorized(device_id):
+        return jsonify({"ok": False, "error": "Device agent authentication failed."}), 401
+    return None
+
+
+def normalize_scheduled_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=JORDAN_TZ)
+    return parsed.astimezone(JORDAN_TZ)
 
 
 @app.after_request
@@ -66,6 +135,8 @@ def protect_write_endpoints():
             return jsonify({"ok": False, "error": "تعذر التحقق من طلب تسجيل الدخول."}), 403
         return None
     if request.endpoint not in WRITE_ENDPOINTS:
+        if request.endpoint in ADMIN_READ_ENDPOINTS and not session.get("admin_authenticated"):
+            return jsonify({"ok": False, "error": "تسجيل دخول المشرف مطلوب."}), 401
         return None
     if not session.get("admin_authenticated"):
         return jsonify({"ok": False, "error": "تسجيل دخول المشرف مطلوب."}), 401
@@ -135,6 +206,199 @@ def health_check():
 @app.route("/api/schedule", methods=["GET"])
 def api_schedule():
     return jsonify(load_schedule())
+
+
+@app.route("/api/admin/devices", methods=["GET"])
+def api_admin_devices():
+    schedule = load_schedule()
+    overview = load_device_overview()
+    return jsonify({"ok": True, "schedule": schedule, **overview})
+
+
+@app.route("/api/admin/assistant", methods=["POST"])
+def api_admin_assistant():
+    question = request_body().get("question")
+    if not isinstance(question, str) or not question.strip() or len(question) > 2000:
+        return jsonify({"ok": False, "error": "اكتب سؤالاً لا يتجاوز 2000 حرف."}), 400
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        return jsonify({
+            "ok": False,
+            "error": "المساعد غير مفعّل: أضف GEMINI_API_KEY إلى أسرار Render.",
+        }), 503
+    schedule = load_schedule()
+    overview = load_device_overview()
+    try:
+        answer = generate_admin_assistant_reply(
+            question.strip(),
+            schedule,
+            overview,
+        )
+    except Exception:
+        app.logger.exception("Admin AI assistant request failed.")
+        return jsonify({"ok": False, "error": "تعذر الحصول على إجابة من خدمة الذكاء الاصطناعي."}), 502
+    return jsonify({"ok": True, "answer": answer})
+
+
+@app.route("/api/admin/device-commands", methods=["POST"])
+def api_admin_device_commands():
+    body = request_body()
+    action = body.get("action")
+    lab_id = body.get("lab_id")
+    scheduled_for = normalize_scheduled_time(body.get("scheduled_for"))
+    if not isinstance(action, str) or action not in ALLOWED_ACTIONS or not isinstance(lab_id, str):
+        return jsonify({"ok": False, "error": "نوع الإجراء أو المختبر غير صالح."}), 400
+    if scheduled_for is None:
+        return jsonify({"ok": False, "error": "موعد التنفيذ غير صالح."}), 400
+    if scheduled_for.second or scheduled_for.microsecond:
+        return jsonify({"ok": False, "error": "اختر موعداً مضبوطاً على بداية الدقيقة."}), 400
+    now = datetime.now(JORDAN_TZ)
+    if scheduled_for < now + timedelta(minutes=1) or scheduled_for > now + timedelta(days=14):
+        return jsonify({"ok": False, "error": "اختر موعداً بعد دقيقة وحتى 14 يوماً من الآن."}), 400
+    schedule = load_schedule()
+    policy_error = validate_command_schedule(action, lab_id, scheduled_for, schedule)
+    if policy_error:
+        return jsonify({"ok": False, "error": policy_error}), 400
+
+    target_type = "gateway" if action == "wake" else "windows"
+    created = create_device_commands(lab_id, action, scheduled_for, target_type)
+    if created == 0:
+        return jsonify({
+            "ok": False,
+            "error": "لا توجد أجهزة متصلة ومصرح بها لهذا المختبر، أو أن الأمر نفسه مجدول مسبقاً.",
+        }), 409
+    return jsonify({"ok": True, "scheduled_count": created})
+
+
+@app.route("/api/device/heartbeat", methods=["POST"])
+def api_device_heartbeat():
+    body = request_body()
+    device_id = body.get("device_id")
+    if not isinstance(device_id, str) or not DEVICE_ID_PATTERN.fullmatch(device_id):
+        return jsonify({"ok": False, "error": "Device id is invalid."}), 400
+    auth_error = device_api_unavailable(device_id)
+    if auth_error:
+        return auth_error
+    device_type = body.get("device_type")
+    lab_id = body.get("lab_id")
+    status = body.get("status", {})
+    agent_version = body.get("agent_version", "")
+    events = body.get("events", [])
+    if (
+        not isinstance(device_type, str)
+        or device_type not in {"gateway", "windows"}
+        or not isinstance(lab_id, str)
+        or not isinstance(status, dict)
+        or not isinstance(agent_version, str)
+        or len(agent_version) > 50
+        or not isinstance(events, list)
+        or len(events) > 10
+    ):
+        return jsonify({"ok": False, "error": "Device heartbeat is malformed."}), 400
+    if (device_type == "gateway" and lab_id != "*") or (
+        device_type == "windows" and lab_id not in LAB_IDS
+    ):
+        return jsonify({"ok": False, "error": "Device lab assignment is invalid."}), 400
+    registered = get_registered_device(device_id)
+    if registered is not None and (
+        registered["device_type"] != device_type or registered["lab_id"] != lab_id
+    ):
+        return jsonify({"ok": False, "error": "Device identity and lab assignment cannot be changed."}), 409
+    if set(status) - DEVICE_STATUS_FIELDS or len(json.dumps(status)) > 2000:
+        return jsonify({"ok": False, "error": "Device status contains unsupported fields."}), 400
+    if "active_session" in status and not isinstance(status["active_session"], bool):
+        return jsonify({"ok": False, "error": "active_session must be boolean."}), 400
+    if "updates_enabled" in status and not isinstance(status["updates_enabled"], bool):
+        return jsonify({"ok": False, "error": "updates_enabled must be boolean."}), 400
+    for field in ("power_actions_enabled", "wake_on_lan_enabled"):
+        if field in status and not isinstance(status[field], bool):
+            return jsonify({"ok": False, "error": f"{field} must be boolean."}), 400
+    if "reboot_required" in status and not isinstance(status["reboot_required"], bool):
+        return jsonify({"ok": False, "error": "reboot_required must be boolean."}), 400
+    if "last_update_attempt" in status and status["last_update_attempt"] is not None and (
+        not isinstance(status["last_update_attempt"], str)
+        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", status["last_update_attempt"])
+    ):
+        return jsonify({"ok": False, "error": "last_update_attempt must be an ISO date."}), 400
+    power_policy = status.get("power_policy")
+    if power_policy is not None and (
+        not isinstance(power_policy, str)
+        or power_policy not in {"keep_on", "sleep", "shutdown"}
+    ):
+        return jsonify({"ok": False, "error": "Unsupported power policy."}), 400
+
+    normalized_events = []
+    for event in events:
+        if (
+            not isinstance(event, dict)
+            or not isinstance(event.get("event_type"), str)
+            or not DEVICE_EVENT_PATTERN.fullmatch(event["event_type"])
+            or not isinstance(event.get("details", ""), str)
+            or len(event.get("details", "")) > 500
+            or not isinstance(event.get("metadata", {}), dict)
+            or len(json.dumps(event.get("metadata", {}))) > 1000
+        ):
+            return jsonify({"ok": False, "error": "Device event is malformed."}), 400
+        normalized_events.append({
+            "event_type": event["event_type"],
+            "details": event.get("details", ""),
+            "metadata": event.get("metadata", {}),
+        })
+    if not register_device(
+        device_id, device_type, lab_id, status, agent_version, normalized_events
+    ):
+        return jsonify({"ok": False, "error": "Device identity and lab assignment cannot be changed."}), 409
+    return jsonify({"ok": True})
+
+
+@app.route("/api/device/commands/poll", methods=["GET"])
+def api_device_commands_poll():
+    device_id = request.args.get("device_id", "")
+    if not DEVICE_ID_PATTERN.fullmatch(device_id):
+        return jsonify({"ok": False, "error": "Device id is invalid."}), 400
+    auth_error = device_api_unavailable(device_id)
+    if auth_error:
+        return auth_error
+    if get_registered_device(device_id) is None:
+        return jsonify({"ok": False, "error": "Device must send a heartbeat before polling."}), 404
+    commands = claim_due_device_commands(device_id)
+    return jsonify({
+        "ok": True,
+        "commands": [
+            {
+                **command,
+                "id": str(command["id"]),
+                "scheduled_for": command["scheduled_for"].isoformat(),
+            }
+            for command in commands
+        ],
+    })
+
+
+@app.route("/api/device/commands/<command_id>/result", methods=["POST"])
+def api_device_command_result(command_id):
+    try:
+        normalized_id = UUID(command_id)
+    except ValueError:
+        return jsonify({"ok": False, "error": "Command id is invalid."}), 400
+    body = request_body()
+    device_id = body.get("device_id")
+    if not isinstance(device_id, str) or not DEVICE_ID_PATTERN.fullmatch(device_id):
+        return jsonify({"ok": False, "error": "Device id is invalid."}), 400
+    auth_error = device_api_unavailable(device_id)
+    if auth_error:
+        return auth_error
+    status = body.get("status")
+    result = body.get("result", "")
+    if (
+        not isinstance(status, str)
+        or status not in {"completed", "failed", "skipped"}
+        or not isinstance(result, str)
+        or len(result) > 500
+    ):
+        return jsonify({"ok": False, "error": "Command result is malformed."}), 400
+    if not complete_device_command(normalized_id, device_id, status, result):
+        return jsonify({"ok": False, "error": "Command was not running for this device."}), 409
+    return jsonify({"ok": True})
 
 
 @app.route("/api/schedule/toggle", methods=["POST"])

@@ -15,14 +15,32 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.error import URLError
 
-from automation_common import (
-    desired_power_action,
-    fetch_schedule,
-    lecture_active,
-    next_lecture_within,
-    parse_clock,
-    seconds_until_next_check,
-)
+if __package__:
+    from .automation_common import (
+        SCOPED_TOKEN_PATTERN,
+        desired_power_action,
+        fetch_schedule,
+        lecture_active,
+        next_lecture_within,
+        parse_clock,
+        poll_device_commands,
+        report_command_result,
+        report_device_heartbeat,
+        seconds_until_next_check,
+    )
+else:
+    from automation_common import (
+        SCOPED_TOKEN_PATTERN,
+        desired_power_action,
+        fetch_schedule,
+        lecture_active,
+        next_lecture_within,
+        parse_clock,
+        poll_device_commands,
+        report_command_result,
+        report_device_heartbeat,
+        seconds_until_next_check,
+    )
 
 UPDATE_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -189,6 +207,19 @@ def load_config(path: Path) -> dict:
         raise ValueError("Agent config requires schedule_url.")
     if not isinstance(config.get("lab_id"), str) or not config["lab_id"].strip():
         raise ValueError("Agent config requires lab_id.")
+    control_values = (
+        config.get("api_base_url"),
+        config.get("api_token"),
+        config.get("device_id"),
+    )
+    if any(value is not None for value in control_values) and not all(
+        isinstance(value, str) and value.strip() for value in control_values
+    ):
+        raise ValueError("Configure api_base_url, api_token, and device_id together.")
+    if isinstance(config.get("api_token"), str) and not SCOPED_TOKEN_PATTERN.fullmatch(
+        config["api_token"]
+    ):
+        raise ValueError("api_token must be the 64-character device-scoped token.")
     parse_clock(config.get("workday_end", "16:30"))
     poll_seconds = config.get("poll_seconds", 60)
     if not isinstance(poll_seconds, int) or not 15 <= poll_seconds <= 600:
@@ -197,6 +228,134 @@ def load_config(path: Path) -> dict:
         if not isinstance(config.get(setting, False), bool):
             raise ValueError(f"{setting} must be true or false.")
     return config
+
+
+def report_event(config: dict, event_type: str, details: str, metadata: dict | None = None) -> None:
+    if not config.get("api_base_url"):
+        return
+    try:
+        report_device_heartbeat(
+            config["api_base_url"],
+            config["api_token"],
+            config["device_id"],
+            "windows",
+            config["lab_id"],
+            {"power_policy": "keep_on"},
+            [{
+                "event_type": event_type,
+                "details": details[:500],
+                "metadata": metadata or {},
+            }],
+        )
+    except (OSError, RuntimeError, ValueError, URLError, TimeoutError):
+        logging.exception("Could not report device event to the control API.")
+
+
+def process_remote_commands(
+    config: dict,
+    schedule: dict,
+    state: dict,
+    state_path: Path,
+) -> set[str]:
+    if not config.get("api_base_url"):
+        return set()
+
+    commands = poll_device_commands(
+        config["api_base_url"],
+        config["api_token"],
+        config["device_id"],
+    )
+    handled = set()
+    for command in commands:
+        command_id = command.get("id")
+        action = command.get("action")
+        status = "completed"
+        result = "Command completed."
+        try:
+            if command.get("lab_id") != config["lab_id"]:
+                raise ValueError("Command targets a different lab.")
+            if action not in {"sleep", "shutdown", "windows_update"}:
+                raise ValueError("Windows agent received an unsupported action.")
+
+            now = datetime.now().astimezone()
+            if has_active_user_session() or lecture_active(schedule, config["lab_id"], now):
+                status = "skipped"
+                result = "Skipped because a user session or lecture is active."
+            elif action in {"sleep", "shutdown"}:
+                power_policy = desired_power_action(
+                    schedule,
+                    config["lab_id"],
+                    now,
+                    config.get("workday_end", "16:30"),
+                    active_session=False,
+                )
+                permitted_policy = (
+                    power_policy == "sleep"
+                    if action == "sleep"
+                    else power_policy in {"sleep", "shutdown"}
+                )
+                if not config.get("enable_power_actions", False) or not permitted_policy:
+                    status = "skipped"
+                    result = "Skipped because local power policy does not allow this action now."
+                elif action == "sleep":
+                    enter_sleep()
+                    result = "Entered sleep under the local schedule policy."
+                else:
+                    invoke_shutdown("shutdown")
+                    state["pending_action"] = "shutdown"
+                    write_state(state_path, state)
+                    result = "Shutdown scheduled after the local safety checks."
+            elif action == "windows_update":
+                today = now.date().isoformat()
+                if (
+                    not config.get("enable_windows_updates", False)
+                    or now.hour * 60 + now.minute < parse_clock(config.get("workday_end", "16:30"))
+                    or next_lecture_within(schedule, config["lab_id"], now, 120)
+                    or state["last_update_attempt"] == today
+                ):
+                    status = "skipped"
+                    result = "Skipped because update safety conditions are not satisfied."
+                else:
+                    state["last_update_attempt"] = today
+                    write_state(state_path, state)
+                    report_event(
+                        config,
+                        "windows_update_started",
+                        "A scheduled Windows software update started.",
+                    )
+                    reboot_required = run_windows_updates()
+                    state["reboot_required"] = reboot_required
+                    write_state(state_path, state)
+                    if reboot_required:
+                        if has_active_user_session() or lecture_active(
+                            schedule, config["lab_id"], datetime.now().astimezone()
+                        ):
+                            status = "skipped"
+                            result = "Updates installed; restart deferred because the workstation is in use."
+                        elif config.get("enable_power_actions") is True:
+                            invoke_shutdown("restart")
+                            state["pending_action"] = "restart"
+                            write_state(state_path, state)
+                            result = "Updates installed; restart scheduled after the safety checks."
+                        else:
+                            result = "Updates installed; restart is required but power actions are disabled."
+                    else:
+                        result = "Windows software updates completed."
+                    report_event(config, "windows_update_finished", result)
+            handled.add(action)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            status = "failed"
+            result = str(error)
+            logging.exception("Remote device command failed.")
+        report_command_result(
+            config["api_base_url"],
+            config["api_token"],
+            config["device_id"],
+            str(command_id),
+            status,
+            result,
+        )
+    return handled
 
 
 def boot_marker() -> int:
@@ -225,9 +384,33 @@ def run_cycle(config: dict, state_path: Path) -> None:
     )
     state = read_state(state_path)
     today = now.date().isoformat()
+    if config.get("api_base_url"):
+        try:
+            report_device_heartbeat(
+                config["api_base_url"],
+                config["api_token"],
+                config["device_id"],
+                "windows",
+                config["lab_id"],
+                {
+                    "active_session": active_session,
+                    "power_actions_enabled": config.get("enable_power_actions", False),
+                    "power_policy": action,
+                    "updates_enabled": config.get("enable_windows_updates", False),
+                    "last_update_attempt": state["last_update_attempt"],
+                    "reboot_required": state.get("reboot_required", False),
+                },
+            )
+        except (OSError, RuntimeError, ValueError, URLError, TimeoutError):
+            logging.exception("Could not send device heartbeat; local policy will continue.")
+    try:
+        handled_commands = process_remote_commands(config, schedule, state, state_path)
+    except (OSError, RuntimeError, ValueError, URLError, TimeoutError):
+        logging.exception("Could not retrieve remote commands; local policy will continue.")
+        handled_commands = set()
 
     if state["pending_action"]:
-        if active_session or action != "shutdown":
+        if active_session or action not in {"sleep", "shutdown"}:
             cancel_shutdown()
             logging.info("Cancelled pending power action because use is active or scheduled.")
             state["pending_action"] = None
@@ -241,6 +424,7 @@ def run_cycle(config: dict, state_path: Path) -> None:
     if action == "sleep":
         if config.get("enable_power_actions", False):
             logging.info("Entering sleep; no class is active or due within 15 minutes.")
+            report_event(config, "scheduled_sleep", "The local schedule entered sleep mode.")
             enter_sleep()
         else:
             logging.info("Would sleep; enable_power_actions is false.")
@@ -251,17 +435,37 @@ def run_cycle(config: dict, state_path: Path) -> None:
         return
 
     reboot_required = False
-    if config.get("enable_windows_updates") is True and state["last_update_attempt"] != today:
+    if (
+        config.get("enable_windows_updates") is True
+        and state["last_update_attempt"] != today
+        and "windows_update" not in handled_commands
+    ):
         if next_lecture_within(schedule, config["lab_id"], now, 120):
             logging.info("Skipping Windows Update; a lecture is due within two hours.")
         else:
             state["last_update_attempt"] = today
             write_state(state_path, state)
             try:
+                report_event(
+                    config,
+                    "windows_update_started",
+                    "The automatic end-of-day Windows software update started.",
+                )
                 reboot_required = run_windows_updates()
                 state["reboot_required"] = reboot_required
             except (OSError, subprocess.SubprocessError, RuntimeError):
                 logging.exception("Automatic Windows Update failed.")
+                report_event(
+                    config,
+                    "windows_update_failed",
+                    "The automatic Windows software update failed.",
+                )
+            else:
+                report_event(
+                    config,
+                    "windows_update_finished",
+                    "The automatic Windows software update completed.",
+                )
             write_state(state_path, state)
 
     if has_active_user_session() or lecture_active(schedule, config["lab_id"], datetime.now().astimezone()):
@@ -274,6 +478,11 @@ def run_cycle(config: dict, state_path: Path) -> None:
         return
 
     pending_action = "restart" if reboot_required or state.get("reboot_required") else "shutdown"
+    report_event(
+        config,
+        "scheduled_" + pending_action,
+        f"The local schedule queued {pending_action} after its safety checks.",
+    )
     invoke_shutdown(pending_action)
     state["pending_action"] = pending_action
     write_state(state_path, state)

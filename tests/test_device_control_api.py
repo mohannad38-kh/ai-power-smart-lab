@@ -1,0 +1,194 @@
+import hashlib
+import hmac
+import os
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+import app as application
+from src.device_control import validate_command_schedule
+
+
+JORDAN_TZ = ZoneInfo("Asia/Amman")
+
+
+class DeviceControlApiTests(unittest.TestCase):
+    def setUp(self):
+        application.app.config["TESTING"] = True
+        self.client = application.app.test_client()
+
+    def login(self):
+        csrf = self.client.get("/api/session").get_json()["csrf_token"]
+        response = self.client.post(
+            "/api/login",
+            json={"username": "test-admin", "password": "test-password"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(response.status_code, 200)
+        return {
+            "X-CSRF-Token": self.client.get("/api/session").get_json()["csrf_token"]
+        }
+
+    def test_device_dashboard_and_assistant_require_existing_admin_session(self):
+        self.assertEqual(self.client.get("/api/admin/devices").status_code, 401)
+        self.assertEqual(
+            self.client.post("/api/admin/assistant", json={"question": "حالة C1"}).status_code,
+            401,
+        )
+
+        self.login()
+        response = self.client.post(
+            "/api/admin/assistant",
+            json={"question": "حالة C1"},
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_device_heartbeat_requires_bearer_token_and_known_lab(self):
+        payload = {
+            "device_id": "C1-PC01",
+            "device_type": "windows",
+            "lab_id": "C1",
+            "status": {"active_session": False, "power_policy": "sleep"},
+        }
+        master_token = "a" * 40
+        scoped_token = hmac.new(
+            master_token.encode(),
+            payload["device_id"].encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        with patch.dict(os.environ, {"DEVICE_AGENT_TOKEN": master_token}):
+            unauthorized = self.client.post("/api/device/heartbeat", json=payload)
+            self.assertEqual(unauthorized.status_code, 401)
+
+            headers = {"Authorization": f"Bearer {scoped_token}"}
+            other_device = {**payload, "device_id": "C1-PC02"}
+            self.assertEqual(
+                self.client.post(
+                    "/api/device/heartbeat",
+                    json=other_device,
+                    headers=headers,
+                ).status_code,
+                401,
+            )
+            invalid_lab = {**payload, "lab_id": "unknown"}
+            self.assertEqual(
+                self.client.post(
+                    "/api/device/heartbeat",
+                    json=invalid_lab,
+                    headers=headers,
+                ).status_code,
+                400,
+            )
+            with (
+                patch.object(application, "get_registered_device", return_value=None),
+                patch.object(application, "register_device") as register_device,
+            ):
+                response = self.client.post(
+                    "/api/device/heartbeat",
+                    json=payload,
+                    headers=headers,
+                )
+            self.assertEqual(response.status_code, 200)
+            register_device.assert_called_once()
+
+    def test_scoped_device_token_polls_only_its_command_queue(self):
+        device_id = "C1-PC01"
+        master_token = "b" * 40
+        scoped_token = hmac.new(
+            master_token.encode(),
+            device_id.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        headers = {"Authorization": f"Bearer {scoped_token}"}
+        with (
+            patch.dict(os.environ, {"DEVICE_AGENT_TOKEN": master_token}),
+            patch.object(
+                application,
+                "get_registered_device",
+                return_value={"device_id": device_id, "device_type": "windows", "lab_id": "C1"},
+            ),
+            patch.object(application, "claim_due_device_commands", return_value=[]) as claim,
+        ):
+            response = self.client.get(
+                "/api/device/commands/poll",
+                query_string={"device_id": device_id},
+                headers=headers,
+            )
+            forged = self.client.get(
+                "/api/device/commands/poll",
+                query_string={"device_id": "C1-PC02"},
+                headers=headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["commands"], [])
+        self.assertEqual(forged.status_code, 401)
+        claim.assert_called_once_with(device_id)
+
+    def test_schedule_policy_allows_only_defined_schedule_windows(self):
+        schedule = {
+            "times": ["08:30", "09:00", "09:30", "10:00"],
+            "days": {
+                "Sunday": {
+                    "C1": [1, 0, 1, 0],
+                },
+            },
+        }
+
+        def at(hour, minute):
+            return datetime(2026, 12, 13, hour, minute, tzinfo=JORDAN_TZ)
+
+        self.assertIsNone(validate_command_schedule("wake", "C1", at(8, 15), schedule))
+        self.assertIsNotNone(validate_command_schedule("wake", "C1", at(8, 0), schedule))
+        self.assertIsNone(validate_command_schedule("sleep", "C1", at(9, 0), schedule))
+        self.assertIsNotNone(validate_command_schedule("shutdown", "C1", at(9, 15), schedule))
+        self.assertIsNotNone(
+            validate_command_schedule("windows_update", "C1", at(16, 29), schedule)
+        )
+        self.assertIsNone(
+            validate_command_schedule("windows_update", "C1", at(16, 30), schedule)
+        )
+        self.assertIsNotNone(validate_command_schedule("shell", "C1", at(16, 30), schedule))
+
+    def test_admin_schedules_wake_only_for_a_real_fifteen_minute_window(self):
+        headers = self.login()
+        schedule = {
+            "times": ["08:30", "09:00"],
+            "days": {"Sunday": {"C1": [1, 0]}},
+        }
+        now = datetime.now(JORDAN_TZ)
+        days_until_sunday = (6 - now.weekday()) % 7
+        scheduled_for = now.replace(hour=8, minute=15, second=0, microsecond=0)
+        scheduled_for += timedelta(days=days_until_sunday)
+        if scheduled_for < now + timedelta(minutes=1):
+            scheduled_for += timedelta(days=7)
+
+        with (
+            patch.object(application, "load_schedule", return_value=schedule),
+            patch.object(application, "create_device_commands", return_value=1) as create_commands,
+        ):
+            valid = self.client.post(
+                "/api/admin/device-commands",
+                json={
+                    "action": "wake",
+                    "lab_id": "C1",
+                    "scheduled_for": scheduled_for.strftime("%Y-%m-%dT%H:%M"),
+                },
+                headers=headers,
+            )
+            invalid = self.client.post(
+                "/api/admin/device-commands",
+                json={
+                    "action": "wake",
+                    "lab_id": "C1",
+                    "scheduled_for": scheduled_for.replace(minute=0).strftime("%Y-%m-%dT%H:%M"),
+                },
+                headers=headers,
+            )
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(invalid.status_code, 400)
+        create_commands.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

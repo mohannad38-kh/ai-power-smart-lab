@@ -367,6 +367,12 @@
     }
     .checklist input { margin-top: 6px; accent-color: var(--emerald); flex: 0 0 auto; }
     .owner-footer { padding: 14px; color: var(--muted); text-align: center; font-size: .78rem; }
+    .assistant-chat { min-height: 120px; max-height: 360px; overflow-y: auto; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); }
+    .assistant-message { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; margin: 8px 0; border-radius: 10px; background: #fff; line-height: 1.65; }
+    .assistant-message.admin { border-right: 4px solid var(--sky); }
+    .assistant-message.agent { border-right: 4px solid var(--emerald); }
+    .device-table-wrap { overflow-x: auto; margin: 12px 0; }
+    .device-table-wrap table { min-width: 620px; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
     }
@@ -382,7 +388,7 @@
     <div class="hero-badges">
       <span class="chip">RoboCraft 2.0.0 | الاقتصاد الأخضر</span>
       <span class="chip">إعداد: MOHANNAD وAbdalbast alzeen</span>
-      <span class="chip">محاكاة تفاعلية · بلا اتصال بالأجهزة</span>
+      <span class="chip">مساعد إداري · ربط الأجهزة عبر وكلاء معتمدين</span>
       <a class="chip" id="loginLink" href="/login">دخول المشرف</a>
       <button class="btn btn-ghost" id="logoutButton" onclick="logoutAdmin()" hidden>تسجيل الخروج</button>
       <button class="btn btn-ghost" id="resetButton" onclick="resetSimulator()" disabled title="دخول المشرف مطلوب">بدء جولة جديدة</button>
@@ -458,8 +464,8 @@
       </div>
       <div class="kpi-card">
         <div class="kpi-title">نطاق النسخة الحالية</div>
-        <div class="kpi-num" style="color:var(--ink);">محاكاة فقط</div>
-        <div class="kpi-sub">لا اتصال بأجهزة فعلية · كل اقتراح يحتاج موافقة بشرية</div>
+        <div class="kpi-num" style="color:var(--ink);">مساعد + وكلاء</div>
+        <div class="kpi-sub">الحالة الفعلية تظهر بعد تسجيل الوكلاء؛ الجدولة تتطلب تأكيد المشرف</div>
       </div>
     </div>
 
@@ -482,6 +488,60 @@
         </div>
       </div>
     </div>
+
+      <div id="assistantPanel" class="card" hidden>
+        <h2>مساعد المختبرات وحالة الأجهزة</h2>
+        <p style="font-size:.86rem;color:var(--muted);">
+          يجيب المساعد اعتماداً على الجدول وحالة الأجهزة وسجلات Neon. لا ينفذ النص الذي ينتجه النموذج؛ جدولة أي إجراء تتطلب مراجعتك وتأكيدك. الأوامر محدودة بإيقاظ أو سكون أو إيقاف أو تحديث Windows.
+        </p>
+        <div id="assistantChat" class="assistant-chat" aria-live="polite">
+          <div class="assistant-message agent">اسأل عن محاضرات اليوم أو حالة مختبر/جهاز. قد تظهر الأجهزة غير المتصلة أو التي لم ترسل نبضة حديثة بحالة قديمة.</div>
+        </div>
+        <div class="control-bar" style="margin-top:12px;">
+          <div class="ctrl-group" style="grid-column:1/-1;">
+            <label for="assistantQuestion">سؤالك للمساعد</label>
+            <textarea id="assistantQuestion" rows="3" maxlength="2000" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:12px;" placeholder="مثال: ما حالة مختبر C1 وما أقرب محاضرة له؟"></textarea>
+            <button class="btn btn-ok" id="assistantAskButton" type="button" onclick="askDeviceAssistant()">اسأل المساعد</button>
+          </div>
+          <div class="ctrl-group">
+            <label for="deviceCommandAction">الإجراء المقيد</label>
+            <select id="deviceCommandAction">
+              <option value="wake">إيقاظ قبل محاضرة بـ15 دقيقة</option>
+              <option value="sleep">سكون عند نهاية محاضرة قبل 16:30</option>
+              <option value="shutdown">إيقاف عند نهاية محاضرة / 16:30</option>
+              <option value="windows_update">تحديث Windows خارج المحاضرات</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
+            <label for="deviceCommandLab">المختبر</label>
+            <select id="deviceCommandLab">
+              <option>C1</option><option>C2</option><option>C3</option><option>C4</option>
+              <option>C5</option><option>C6</option><option>C7</option><option>C10</option>
+              <option>C11</option><option>C12</option><option>C14</option><option>C15</option>
+              <option>C16</option><option>C17</option><option>C18</option><option>C19</option>
+              <option>C20</option><option>C21</option><option>C22</option><option>C23</option>
+              <option>C24</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
+            <label for="deviceCommandTime">موعد التنفيذ (توقيت عمّان)</label>
+            <input id="deviceCommandTime" type="datetime-local" style="width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:12px;">
+          </div>
+        </div>
+        <button class="btn btn-ok" type="button" onclick="scheduleDeviceCommand()">مراجعة وجدولة الإجراء</button>
+        <div class="device-table-wrap">
+          <h3>حالة الأجهزة المسجلة</h3>
+          <div id="deviceStatusTable">جارٍ تحميل الحالة...</div>
+        </div>
+        <div class="device-table-wrap">
+          <h3>الأوامر المجدولة وسجل التنفيذ</h3>
+          <div id="deviceCommandTable">لا توجد أوامر.</div>
+        </div>
+        <div class="device-table-wrap">
+          <h3>آخر أحداث التشغيل والتحديث</h3>
+          <div id="deviceEventTable">لا توجد سجلات أجهزة بعد.</div>
+        </div>
+    </div>
   </div>
 
   <!-- TAB 2: INTERACTIVE MATRIX -->
@@ -502,17 +562,17 @@
   <!-- TAB 3: HARDWARE INTEGRATION BLUEPRINT -->
   <div id="hwTab" class="view-section">
     <div class="card">
-      <h2>تصور التكامل المستقبلي — غير مفعّل في هذه النسخة</h2>
+      <h2>تكامل الأجهزة — يتطلب إعداداً ميدانياً مصرحاً</h2>
       <p style="color:var(--muted);font-size:0.92rem;line-height:1.7;">
-        هذه العناصر أمثلة تصميمية وليست اتصالات قائمة. المحاكي لا يرسل أوامر على الشبكة ولا يتحكم بأي جهاز. أي تجربة ميدانية تتطلب موافقة الجهة المالكة، وضوابط وصول واختبارات مستقلة:
+        لوحة التحكم تدعم بوابة ووكيل Windows عبر HTTPS؛ لا يصبح الاتصال فعلياً إلا بعد نشر الأسرار وتثبيت الوكلاء داخل شبكة الجامعة وتفعيل إعداداتهم. يلزم موافقة الجهة المالكة وتجربة جهاز واحد:
       </p>
       <div class="arch-grid">
         <div class="arch-step">
           <span class="step-num">1. أجهزة الحاسوب (730 PC تقريباً)</span>
           <h3>Wake-on-LAN &amp; Graceful Sleep</h3>
           <p style="font-size:0.86rem;color:var(--muted);line-height:1.65;">
-            • تصور مستقبلي: قد يستخدم نظام معتمد <code>Wake-on-LAN</code> للتجهيز المسبق بعد التحقق من إعدادات الأجهزة.<br>
-            • أوامر السكون عن بعد تحتاج خدمة موثوقة ومصادقة وصلاحيات محدودة؛ هذه النسخة لا تنفذها.
+            • ترسل البوابة <code>Wake-on-LAN</code> إلى عناوين MAC المسموح بها محلياً.<br>
+            • أوامر السكون والإيقاف تنفذها وكلاء Windows فقط بعد التحقق محلياً من الجدول والجلسات.
           </p>
         </div>
         <div class="arch-step">
@@ -534,7 +594,7 @@
           <span class="step-num">4. البنية التحتية الحرجة</span>
           <h3>عزل وصلاحيات قبل التشغيل</h3>
           <p style="font-size:0.86rem;color:var(--muted);line-height:1.65;">
-            • لا تملك هذه النسخة عناوين IP/MAC ولا تتصل بالسيرفرات. أي نشر ميداني يجب أن يستبعد الأنظمة الحرجة بقوائم سماح وصلاحيات شبكية فعلية ومراجعة مختصة.
+            • لا ترسل هذه النسخة أوامر إلى الأنظمة الحرجة؛ يجب استبعادها من قوائم الأجهزة وتقييد الشبكة بمراجعة تقنية المعلومات.
           </p>
         </div>
       </div>
@@ -594,7 +654,7 @@
           <p style="font-size:.82rem;color:var(--muted);margin:14px 0 0;">علامات التحقق محلية في الصفحة الحالية ولا تُحفظ بعد إعادة تحميلها. أضف رابط النموذج والمستودع والفيديو بعد نشرها فعلياً.</p>
         </div>
   </div>
-  <footer class="owner-footer">إعداد: MOHANNAD وAbdalbast alzeen · © 2026 MOHANNAD · Ai power — رخصة MIT · نموذج توضيحي لا يتحكم بأجهزة فعلية</footer>
+  <footer class="owner-footer">إعداد: MOHANNAD وAbdalbast alzeen · © 2026 MOHANNAD · Ai power — رخصة MIT · تشغيل الأجهزة يتطلب إعداد الوكلاء الميدانيين</footer>
 </div>
 
 <script>
@@ -624,9 +684,10 @@
     document.getElementById('resetButton').disabled = !data.authenticated;
     document.getElementById('resetButton').title = data.authenticated ? '' : 'دخول المشرف مطلوب';
     document.getElementById('scheduleUploadPanel').hidden = !data.authenticated;
+    document.getElementById('assistantPanel').hidden = !data.authenticated;
     document.getElementById('accessNotice').innerText = data.authenticated
-      ? 'تم تسجيل دخول المشرف؛ يمكنك تعديل الجدول واتخاذ قرارات المحاكاة.'
-      : 'المشاهدة عامة؛ يلزم دخول المشرف لتعديل الجدول أو اعتماد المقترحات.';
+      ? 'تم تسجيل دخول المشرف؛ يمكنك تعديل الجدول ومراجعة حالة الأجهزة وجدولة إجراءاتها.'
+      : 'المشاهدة عامة؛ يلزم دخول المشرف لإدارة الجدول والأجهزة.';
   }
 
   function switchTab(tabId, btn) {
@@ -800,6 +861,140 @@
     }
   }
 
+  function appendAssistantMessage(role, text) {
+    const message = document.createElement('div');
+    message.className = `assistant-message ${role}`;
+    message.innerText = text;
+    document.getElementById('assistantChat').appendChild(message);
+    document.getElementById('assistantChat').scrollTop =
+      document.getElementById('assistantChat').scrollHeight;
+  }
+
+  async function askDeviceAssistant() {
+    if (!adminState.authenticated) return;
+    const input = document.getElementById('assistantQuestion');
+    const question = input.value.trim();
+    if (!question) {
+      showError('اكتب سؤالاً للمساعد أولاً.');
+      return;
+    }
+    const button = document.getElementById('assistantAskButton');
+    button.disabled = true;
+    appendAssistantMessage('admin', question);
+    input.value = '';
+    try {
+      const response = await fetch('/api/admin/assistant', {
+        method: 'POST',
+        headers: writeHeaders(),
+        body: JSON.stringify({question})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر سؤال المساعد.');
+      appendAssistantMessage('agent', data.answer);
+      showError('');
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function renderDeviceTable(targetId, columns, rows, emptyMessage) {
+    const target = document.getElementById(targetId);
+    target.replaceChildren();
+    if (!rows.length) {
+      target.innerText = emptyMessage;
+      return;
+    }
+    const table = document.createElement('table');
+    const head = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    columns.forEach(column => {
+      const cell = document.createElement('th');
+      cell.innerText = column.label;
+      headRow.appendChild(cell);
+    });
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const body = document.createElement('tbody');
+    rows.forEach(row => {
+      const tableRow = document.createElement('tr');
+      columns.forEach(column => {
+        const cell = document.createElement('td');
+        const value = column.value(row);
+        cell.innerText = value === null || value === undefined ? '—' : String(value);
+        tableRow.appendChild(cell);
+      });
+      body.appendChild(tableRow);
+    });
+    table.appendChild(body);
+    target.appendChild(table);
+  }
+
+  async function refreshDevicePanel() {
+    if (!adminState.authenticated) return;
+    try {
+      const response = await fetch('/api/admin/devices');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر تحميل حالة الأجهزة.');
+      renderDeviceTable('deviceStatusTable', [
+        {label: 'الجهاز', value: row => row.device_id},
+        {label: 'المختبر', value: row => row.lab_id},
+        {label: 'النوع', value: row => row.device_type},
+        {label: 'الاتصال', value: row => row.online ? 'متصل' : 'غير متصل / حالة قديمة'},
+        {label: 'آخر ظهور', value: row => row.last_seen},
+        {label: 'الحالة', value: row => JSON.stringify(row.status)}
+      ], data.devices, 'لم ترسل أي بوابة أو أجهزة Windows نبضة بعد.');
+      renderDeviceTable('deviceCommandTable', [
+        {label: 'المختبر', value: row => row.lab_id},
+        {label: 'الجهاز', value: row => row.device_id},
+        {label: 'الإجراء', value: row => row.action},
+        {label: 'الموعد', value: row => row.scheduled_for},
+        {label: 'الحالة', value: row => row.status},
+        {label: 'النتيجة', value: row => row.result}
+      ], data.commands, 'لا توجد أوامر مجدولة أو مسجلة.');
+      renderDeviceTable('deviceEventTable', [
+        {label: 'الوقت', value: row => row.created_at},
+        {label: 'المختبر', value: row => row.lab_id},
+        {label: 'الجهاز', value: row => row.device_id},
+        {label: 'الحدث', value: row => row.event_type},
+        {label: 'التفاصيل', value: row => row.details}
+      ], data.events, 'لا توجد سجلات أجهزة بعد.');
+    } catch (error) {
+      document.getElementById('deviceStatusTable').innerText = error.message;
+    }
+  }
+
+  async function scheduleDeviceCommand() {
+    if (!adminState.authenticated) return;
+    const action = document.getElementById('deviceCommandAction').value;
+    const lab_id = document.getElementById('deviceCommandLab').value;
+    const scheduled_for = document.getElementById('deviceCommandTime').value;
+    if (!scheduled_for) {
+      showError('حدد موعداً للتنفيذ بتوقيت عمّان.');
+      return;
+    }
+    const actionLabels = {
+      wake: 'إيقاظ قبل محاضرة بـ15 دقيقة',
+      sleep: 'وضع السكون عند نهاية المحاضرة',
+      shutdown: 'إيقاف التشغيل عند نهاية المحاضرة أو 16:30',
+      windows_update: 'تحديث Windows متدرج خارج المحاضرات (فاصل 3 دقائق لكل جهاز)'
+    };
+    if (!window.confirm(`تأكيد جدولة "${actionLabels[action]}" للمختبر ${lab_id} في ${scheduled_for}؟ سيتحقق الوكيل محلياً من الجلسات والمحاضرات قبل التنفيذ.`)) return;
+    const response = await fetch('/api/admin/device-commands', {
+      method: 'POST',
+      headers: writeHeaders(),
+      body: JSON.stringify({action, lab_id, scheduled_for})
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showError(data.error || 'تعذرت جدولة الإجراء.');
+      return;
+    }
+    showError(`تمت جدولة الإجراء للأجهزة المتصلة (${data.scheduled_count}).`);
+    await refreshDevicePanel();
+  }
+
   async function resetSimulator() {
     if (!adminState.authenticated) return;
     if (!window.confirm('بدء جولة جديدة وإعادة الجدول الافتراضي؟ سيبقى سجل الجولة السابقة محفوظاً.')) return;
@@ -828,6 +1023,10 @@
     await refreshSession();
     await fetchSchedule();
     await evaluateAgent();
+    if (adminState.authenticated) {
+      await refreshDevicePanel();
+      window.setInterval(refreshDevicePanel, 60000);
+    }
   }
 
   initializePage().catch(error => showError(error.message));

@@ -28,6 +28,17 @@ if (-not $config.schedule_url.StartsWith("https://")) {
 if (-not $config.lab_id) {
     throw "lab_id is required."
 }
+if ($config.api_base_url) {
+    if (-not $config.api_base_url.StartsWith("https://")) {
+        throw "api_base_url must use HTTPS."
+    }
+    if (-not $config.api_token -or -not $config.device_id) {
+        throw "api_token and device_id are required when api_base_url is configured."
+    }
+    if ($config.api_token -cnotmatch '^[0-9a-f]{64}$') {
+        throw "api_token must be a device-scoped 64-character hexadecimal token."
+    }
+}
 
 $sourceDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 $installDirectory = Join-Path $env:ProgramData "AiPower"
@@ -39,6 +50,11 @@ Copy-Item -LiteralPath (Join-Path $sourceDirectory "windows_agent.py") `
     -Destination $installDirectory -Force
 $installedConfig = Join-Path $installDirectory "windows-agent.json"
 Copy-Item -LiteralPath $ConfigPath -Destination $installedConfig -Force
+$aclResult = & icacls.exe $installedConfig /inheritance:r /grant:r `
+    "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not restrict access to the installed agent configuration."
+}
 
 $python = (Resolve-Path -LiteralPath $PythonPath).Path
 $agent = Join-Path $installDirectory "windows_agent.py"

@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 SCHEDULE_DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 SLOT_MINUTES = 30
 MAX_SCHEDULE_BYTES = 2 * 1024 * 1024
+MAX_CONTROL_RESPONSE_BYTES = 256 * 1024
+SCOPED_TOKEN_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, _request, _file_pointer, _code, _message, _headers, _new_url):
+        return None
 
 
 def fetch_schedule(schedule_url: str) -> dict:
@@ -33,6 +41,103 @@ def fetch_schedule(schedule_url: str) -> dict:
     schedule = json.loads(payload)
     validate_schedule(schedule)
     return schedule
+
+
+def call_control_api(
+    api_base_url: str,
+    path: str,
+    api_token: str,
+    payload: dict | None = None,
+) -> dict:
+    parsed = urlparse(api_base_url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("api_base_url must be an HTTPS URL without embedded credentials.")
+    if not SCOPED_TOKEN_PATTERN.fullmatch(api_token):
+        raise ValueError("api_token must be a 64-character device-scoped token.")
+    if not path.startswith("/api/device/"):
+        raise ValueError("Control API path is not allow-listed.")
+
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = Request(
+        api_base_url.rstrip("/") + path,
+        data=body,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {api_token}",
+            "Content-Type": "application/json",
+            "User-Agent": "AiPower-DeviceAgent/1.0",
+        },
+        method="GET" if body is None else "POST",
+    )
+    with build_opener(_RejectRedirects).open(request, timeout=15) as response:
+        if response.status != 200:
+            raise RuntimeError(f"Device API returned HTTP {response.status}.")
+        if urlparse(response.geturl()).scheme != "https":
+            raise ValueError("Device API redirected to a non-HTTPS URL.")
+        content = response.read(MAX_CONTROL_RESPONSE_BYTES + 1)
+    if len(content) > MAX_CONTROL_RESPONSE_BYTES:
+        raise ValueError("Device API response exceeds the configured size limit.")
+    result = json.loads(content)
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise RuntimeError("Device API returned an unsuccessful response.")
+    return result
+
+
+def report_device_heartbeat(
+    api_base_url: str,
+    api_token: str,
+    device_id: str,
+    device_type: str,
+    lab_id: str,
+    status: dict,
+    events: list[dict] | None = None,
+) -> None:
+    call_control_api(
+        api_base_url,
+        "/api/device/heartbeat",
+        api_token,
+        {
+            "device_id": device_id,
+            "device_type": device_type,
+            "lab_id": lab_id,
+            "status": status,
+            "agent_version": "1.0",
+            "events": events or [],
+        },
+    )
+
+
+def poll_device_commands(api_base_url: str, api_token: str, device_id: str) -> list[dict]:
+    path = "/api/device/commands/poll?" + urlencode({"device_id": device_id})
+    result = call_control_api(api_base_url, path, api_token)
+    commands = result.get("commands")
+    if not isinstance(commands, list) or any(not isinstance(item, dict) for item in commands):
+        raise ValueError("Device API returned malformed commands.")
+    return commands
+
+
+def report_command_result(
+    api_base_url: str,
+    api_token: str,
+    device_id: str,
+    command_id: str,
+    status: str,
+    result: str,
+) -> None:
+    call_control_api(
+        api_base_url,
+        f"/api/device/commands/{command_id}/result",
+        api_token,
+        {"device_id": device_id, "status": status, "result": result[:500]},
+    )
 
 
 def validate_schedule(schedule: object) -> None:

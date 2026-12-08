@@ -1,5 +1,8 @@
 {
   "schedule_url": "https://YOUR-RENDER-SERVICE.onrender.com/api/schedule",
+  "api_base_url": "https://YOUR-RENDER-SERVICE.onrender.com",
+  "api_token": "GENERATE_DEVICE_SCOPED_TOKEN_FOR_THIS_ID",
+  "device_id": "C1-PC01",
   "lab_id": "C1",
   "workday_end": "16:30",
   "poll_seconds": 60,

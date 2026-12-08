@@ -16,7 +16,24 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.error import URLError
 
-from automation_common import fetch_schedule, wake_events
+if __package__:
+    from .automation_common import (
+        SCOPED_TOKEN_PATTERN,
+        fetch_schedule,
+        poll_device_commands,
+        report_command_result,
+        report_device_heartbeat,
+        wake_events,
+    )
+else:
+    from automation_common import (
+        SCOPED_TOKEN_PATTERN,
+        fetch_schedule,
+        poll_device_commands,
+        report_command_result,
+        report_device_heartbeat,
+        wake_events,
+    )
 
 MAC_PATTERN = re.compile(r"^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
@@ -31,6 +48,19 @@ def load_config(path: Path) -> dict:
         raise ValueError("Gateway config requires schedule_url and a devices list.")
     if not isinstance(config.get("enable_wake_on_lan", False), bool):
         raise ValueError("enable_wake_on_lan must be true or false.")
+    control_values = (
+        config.get("api_base_url"),
+        config.get("api_token"),
+        config.get("device_id"),
+    )
+    if any(value is not None for value in control_values) and not all(
+        isinstance(value, str) and value.strip() for value in control_values
+    ):
+        raise ValueError("Configure api_base_url, api_token, and device_id together.")
+    if isinstance(config.get("api_token"), str) and not SCOPED_TOKEN_PATTERN.fullmatch(
+        config["api_token"]
+    ):
+        raise ValueError("api_token must be the 64-character device-scoped token.")
     broadcast_address = config.get("broadcast_address", "255.255.255.255")
     if not isinstance(broadcast_address, str):
         raise ValueError("broadcast_address must be an IPv4 broadcast address.")
@@ -130,6 +160,54 @@ def send_due_wake_events(
     return sent_count
 
 
+def process_remote_commands(config: dict, schedule: dict) -> int:
+    if not config.get("api_base_url"):
+        return 0
+    commands = poll_device_commands(
+        config["api_base_url"],
+        config["api_token"],
+        config["device_id"],
+    )
+    completed = 0
+    for command in commands:
+        command_id = command.get("id")
+        lab_id = command.get("lab_id")
+        status = "completed"
+        result = "Wake-on-LAN packets sent."
+        try:
+            if command.get("action") != "wake":
+                raise ValueError("Gateway accepts only the allow-listed wake action.")
+            now = datetime.now().astimezone()
+            scheduled_labs = {
+                wake_lab
+                for wake_lab, _, _ in wake_events(schedule, now)
+            }
+            if lab_id not in scheduled_labs:
+                raise ValueError("Wake command is outside the local 15-minute lecture window.")
+            if config.get("enable_wake_on_lan") is not True:
+                raise RuntimeError("Wake-on-LAN is disabled in local gateway configuration.")
+            targets = [device for device in config["devices"] if device["lab_id"] == lab_id]
+            if not targets:
+                raise ValueError("No locally configured MAC addresses exist for this lab.")
+            for device in targets:
+                send_magic_packet(device["mac"], config.get("broadcast_address", "255.255.255.255"))
+            logging.info("Executed scheduled wake for %s (%s endpoint(s)).", lab_id, len(targets))
+        except (OSError, RuntimeError, ValueError) as error:
+            status = "failed"
+            result = str(error)
+            logging.exception("Scheduled wake command failed for %s.", lab_id)
+        report_command_result(
+            config["api_base_url"],
+            config["api_token"],
+            config["device_id"],
+            str(command_id),
+            status,
+            result,
+        )
+        completed += 1
+    return completed
+
+
 def run(config_path: Path) -> None:
     config = load_config(config_path)
     state_file = config.get("state_file")
@@ -161,6 +239,27 @@ def run(config_path: Path) -> None:
             sent = send_due_wake_events(config, state_path, schedule, datetime.now().astimezone())
             if sent:
                 logging.info("Sent %s Wake-on-LAN packet(s).", sent)
+            if config.get("api_base_url"):
+                events = []
+                if sent:
+                    events.append({
+                        "event_type": "wake_packets_sent",
+                        "details": f"Sent {sent} scheduled Wake-on-LAN packet(s).",
+                        "metadata": {"packet_count": sent},
+                    })
+                report_device_heartbeat(
+                    config["api_base_url"],
+                    config["api_token"],
+                    config["device_id"],
+                    "gateway",
+                    "*",
+                    {
+                        "power_policy": "keep_on",
+                        "wake_on_lan_enabled": config.get("enable_wake_on_lan", False),
+                    },
+                    events,
+                )
+                process_remote_commands(config, schedule)
         except (URLError, TimeoutError, OSError, ValueError, RuntimeError, sqlite3.Error):
             logging.exception("Gateway cycle failed; no wake action was taken for this cycle.")
         time.sleep(poll_seconds)

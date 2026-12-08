@@ -1,10 +1,12 @@
 """PostgreSQL persistence for the public application."""
 
 import os
-from uuid import uuid4
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from src.config import LAB_IDS, TIME_SLOTS
 
@@ -59,6 +61,60 @@ def initialize_database(default_schedule: dict) -> None:
                     saved_co2_kg NUMERIC(12, 3) NOT NULL DEFAULT 0,
                     UNIQUE (run_id, action_key)
                 )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS device_registry (
+                    device_id TEXT PRIMARY KEY,
+                    device_type TEXT NOT NULL CHECK (device_type IN ('gateway', 'windows')),
+                    lab_id TEXT NOT NULL,
+                    last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    status JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    agent_version TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS device_events (
+                    id BIGSERIAL PRIMARY KEY,
+                    device_id TEXT NOT NULL REFERENCES device_registry(device_id),
+                    event_type TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '',
+                    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS device_commands (
+                    id UUID PRIMARY KEY,
+                    device_id TEXT NOT NULL REFERENCES device_registry(device_id),
+                    lab_id TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK (
+                        action IN ('wake', 'sleep', 'shutdown', 'windows_update')
+                    ),
+                    scheduled_for TIMESTAMPTZ NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                        status IN ('pending', 'running', 'completed', 'failed', 'skipped')
+                    ),
+                    result TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    started_at TIMESTAMPTZ,
+                    completed_at TIMESTAMPTZ,
+                    UNIQUE (device_id, action, scheduled_for)
+                )
+                """
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS device_events_created_idx ON device_events (created_at DESC)"
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS device_commands_due_idx
+                ON device_commands (device_id, status, scheduled_for)
                 """
             )
             cur.execute(
@@ -249,3 +305,230 @@ def check_database() -> None:
     with _connect() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT 1")
+
+
+def register_device(
+    device_id: str,
+    device_type: str,
+    lab_id: str,
+    status: dict,
+    agent_version: str,
+    events: list[dict],
+) -> bool:
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO device_registry (
+                    device_id, device_type, lab_id, last_seen, status, agent_version
+                )
+                VALUES (%s, %s, %s, NOW(), %s, %s)
+                ON CONFLICT (device_id) DO UPDATE SET
+                    device_type = EXCLUDED.device_type,
+                    lab_id = EXCLUDED.lab_id,
+                    last_seen = NOW(),
+                    status = device_registry.status || EXCLUDED.status,
+                    agent_version = EXCLUDED.agent_version
+                WHERE device_registry.device_type = EXCLUDED.device_type
+                  AND device_registry.lab_id = EXCLUDED.lab_id
+                RETURNING device_id
+                """,
+                (device_id, device_type, lab_id, Jsonb(status), agent_version),
+            )
+            if cur.fetchone() is None:
+                return False
+            cur.executemany(
+                """
+                INSERT INTO device_events (device_id, event_type, details, metadata)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (
+                    (device_id, event["event_type"], event["details"], Jsonb(event["metadata"]))
+                    for event in events
+                ),
+            )
+            return True
+
+
+def load_device_overview() -> dict:
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT device_id, device_type, lab_id, last_seen, status, agent_version
+                FROM device_registry
+                ORDER BY lab_id, device_type, device_id
+                """
+            )
+            devices = cur.fetchall()
+            cur.execute(
+                """
+                SELECT e.device_id, r.lab_id, e.event_type, e.details, e.metadata, e.created_at
+                FROM device_events AS e
+                JOIN device_registry AS r ON r.device_id = e.device_id
+                ORDER BY e.created_at DESC, e.id DESC
+                LIMIT 40
+                """
+            )
+            events = cur.fetchall()
+            cur.execute(
+                """
+                SELECT id, device_id, lab_id, action, scheduled_for, status, result, created_at
+                FROM device_commands
+                ORDER BY created_at DESC, scheduled_for DESC
+                LIMIT 200
+                """
+            )
+            commands = cur.fetchall()
+
+    now = datetime.now(timezone.utc)
+    return {
+        "devices": [
+            {
+                **row,
+                "last_seen": row["last_seen"].isoformat(),
+                "online": (now - row["last_seen"]).total_seconds() <= 180,
+            }
+            for row in devices
+        ],
+        "events": [
+            {
+                **row,
+                "metadata": row["metadata"] or {},
+                "created_at": row["created_at"].isoformat(),
+            }
+            for row in events
+        ],
+        "commands": [
+            {
+                **row,
+                "id": str(row["id"]),
+                "scheduled_for": row["scheduled_for"].isoformat(),
+                "created_at": row["created_at"].isoformat(),
+            }
+            for row in commands
+        ],
+    }
+
+
+def get_registered_device(device_id: str) -> dict | None:
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT device_id, device_type, lab_id
+                FROM device_registry
+                WHERE device_id = %s
+                """,
+                (device_id,),
+            )
+            return cur.fetchone()
+
+
+def create_device_commands(
+    lab_id: str,
+    action: str,
+    scheduled_for: datetime,
+    target_type: str,
+) -> int:
+    gateway_lab_filter = target_type == "gateway"
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT device_id
+                FROM device_registry
+                WHERE device_type = %s
+                  AND (lab_id = %s OR (%s AND lab_id = '*'))
+                  AND last_seen >= NOW() - INTERVAL '3 minutes'
+                ORDER BY device_id
+                """,
+                (target_type, lab_id, gateway_lab_filter),
+            )
+            device_ids = [row["device_id"] for row in cur.fetchall()]
+            if not device_ids:
+                return 0
+            created = 0
+            for index, device_id in enumerate(device_ids):
+                device_scheduled_for = scheduled_for
+                if action == "windows_update":
+                    device_scheduled_for += timedelta(minutes=index * 3)
+                cur.execute(
+                    """
+                    INSERT INTO device_commands (
+                        id, device_id, lab_id, action, scheduled_for
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (device_id, action, scheduled_for) DO NOTHING
+                    RETURNING id
+                    """,
+                    (uuid4(), device_id, lab_id, action, device_scheduled_for),
+                )
+                created += int(cur.fetchone() is not None)
+            return created
+
+
+def claim_due_device_commands(device_id: str) -> list[dict]:
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, lab_id, action, scheduled_for
+                FROM device_commands
+                WHERE device_id = %s
+                  AND status = 'pending'
+                  AND scheduled_for <= NOW()
+                ORDER BY scheduled_for, created_at
+                LIMIT 10
+                FOR UPDATE SKIP LOCKED
+                """,
+                (device_id,),
+            )
+            commands = cur.fetchall()
+            if commands:
+                cur.executemany(
+                    """
+                    UPDATE device_commands
+                    SET status = 'running', started_at = NOW()
+                    WHERE id = %s AND device_id = %s AND status = 'pending'
+                    """,
+                    ((command["id"], device_id) for command in commands),
+                )
+            return commands
+
+
+def complete_device_command(
+    command_id: UUID,
+    device_id: str,
+    status: str,
+    result: str,
+) -> bool:
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE device_commands
+                SET status = %s, result = %s, completed_at = NOW()
+                WHERE id = %s
+                  AND device_id = %s
+                  AND status = 'running'
+                RETURNING lab_id, action
+                """,
+                (status, result, command_id, device_id),
+            )
+            command = cur.fetchone()
+            if command is None:
+                return False
+            cur.execute(
+                """
+                INSERT INTO device_events (device_id, event_type, details, metadata)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (
+                    device_id,
+                    f"command_{status}",
+                    result,
+                    Jsonb({"action": command["action"], "lab_id": command["lab_id"]}),
+                ),
+            )
+            return True
