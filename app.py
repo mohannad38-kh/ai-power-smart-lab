@@ -16,7 +16,7 @@ from flask import Flask, jsonify, request, send_from_directory, session
 from waitress import serve
 
 from src.agent import evaluate_all_labs, generate_narrative
-from src.config import LAB_IDS, PROJECT_ROOT, TIME_SLOTS
+from src.config import LAB_IDS, PROJECT_ROOT, TARIFF_JOD_PER_KWH, TIME_SLOTS
 from device_agent.token_utils import derive_device_token
 from src.database import (
     check_database,
@@ -37,10 +37,12 @@ from src.database import (
 from src.device_control import (
     ALLOWED_ACTIONS,
     JORDAN_TZ,
+    build_run_now_plan,
     generate_admin_assistant_reply,
     validate_command_schedule,
 )
 from src.excel_parser import load_schedule_from_excel, parse_interval_schedule
+from src.tools import calculate_lab_power_kw, get_lab_specs
 
 app = Flask(__name__, static_folder=str(PROJECT_ROOT / "static"))
 secret_key = os.getenv("SECRET_KEY", "").strip()
@@ -65,6 +67,7 @@ WRITE_ENDPOINTS = {
     "api_logout",
     "api_admin_assistant",
     "api_admin_device_commands",
+    "api_admin_run_now",
 }
 ADMIN_READ_ENDPOINTS = {"api_admin_devices"}
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
@@ -213,6 +216,82 @@ def api_admin_devices():
     schedule = load_schedule()
     overview = load_device_overview()
     return jsonify({"ok": True, "schedule": schedule, **overview})
+
+
+@app.route("/api/admin/run-now", methods=["POST"])
+def api_admin_run_now():
+    schedule = load_schedule()
+    now = datetime.now(JORDAN_TZ)
+    plan = build_run_now_plan(schedule, now)
+    scheduled_for = now.replace(second=0, microsecond=0)
+
+    queued_labs = []
+    not_queued_labs = []
+    command_count = 0
+    control_ready = len(os.getenv("DEVICE_AGENT_TOKEN", "").strip()) >= 32
+    for lab_id in plan["active_labs"] + plan["wake_labs"]:
+        if not control_ready:
+            not_queued_labs.append(lab_id)
+            continue
+        created = create_device_commands(lab_id, "wake", scheduled_for, "gateway")
+        if created:
+            queued_labs.append(lab_id)
+            command_count += created
+        else:
+            not_queued_labs.append(lab_id)
+
+    overview = load_device_overview()
+    online_windows = [
+        device
+        for device in overview["devices"]
+        if device["device_type"] == "windows" and device["online"]
+    ]
+    scheduled_labs = plan["active_labs"] + plan["wake_labs"]
+    modeled_equipment = [
+        get_lab_specs(lab_id)
+        for lab_id in scheduled_labs
+    ]
+    modeled_kw = round(
+        sum(
+            calculate_lab_power_kw(lab_id, pcs_on=True, ac_ratio=1.0, tv_on=True)
+            for lab_id in scheduled_labs
+        ),
+        2,
+    )
+    potential_idle_saving_kw = round(
+        sum(
+            max(
+                0.0,
+                calculate_lab_power_kw(lab_id, pcs_on=True, ac_ratio=1.0, tv_on=True)
+                - calculate_lab_power_kw(lab_id, pcs_on=False, ac_ratio=0.0, tv_on=False),
+            )
+            for lab_id in plan["idle_labs"]
+        ),
+        2,
+    )
+
+    return jsonify({
+        "ok": True,
+        **plan,
+        "queued_labs": queued_labs,
+        "not_queued_labs": not_queued_labs,
+        "queued_command_count": command_count,
+        "control_ready": control_ready,
+        "online_windows_before": [device["device_id"] for device in online_windows],
+        "modeled_equipment_counts": {
+            "pcs": sum(specs["pcs_count"] for specs in modeled_equipment),
+            "air_conditioners": sum(specs["ac_units"] for specs in modeled_equipment),
+            "displays": sum(specs["smart_tvs"] for specs in modeled_equipment),
+        },
+        "modeled_active_kw": modeled_kw,
+        "estimated_active_jod_per_hour": round(modeled_kw * TARIFF_JOD_PER_KWH, 3),
+        "estimated_idle_saving_jod_per_hour": round(
+            potential_idle_saving_kw * TARIFF_JOD_PER_KWH,
+            3,
+        ),
+        "cost_basis": "تقدير نموذجي حسب مواصفات وقدرات افتراضية، وليس قراءة عداد كهرباء.",
+        "unsupported_equipment": ["air_conditioners", "displays"],
+    })
 
 
 @app.route("/api/admin/assistant", methods=["POST"])

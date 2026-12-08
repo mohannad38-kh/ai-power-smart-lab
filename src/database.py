@@ -104,8 +104,21 @@ def initialize_database(default_schedule: dict) -> None:
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     started_at TIMESTAMPTZ,
                     completed_at TIMESTAMPTZ,
-                    UNIQUE (device_id, action, scheduled_for)
+                    CONSTRAINT device_commands_device_lab_action_scheduled_for_key
+                        UNIQUE (device_id, lab_id, action, scheduled_for)
                 )
+                """
+            )
+            cur.execute(
+                """
+                ALTER TABLE device_commands
+                DROP CONSTRAINT IF EXISTS device_commands_device_id_action_scheduled_for_key
+                """
+            )
+            cur.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS device_commands_device_lab_action_scheduled_for_key
+                ON device_commands (device_id, lab_id, action, scheduled_for)
                 """
             )
             cur.execute(
@@ -459,7 +472,7 @@ def create_device_commands(
                         id, device_id, lab_id, action, scheduled_for
                     )
                     VALUES (%s, %s, %s, %s, %s)
-                    ON CONFLICT (device_id, action, scheduled_for) DO NOTHING
+                    ON CONFLICT (device_id, lab_id, action, scheduled_for) DO NOTHING
                     RETURNING id
                     """,
                     (uuid4(), device_id, lab_id, action, device_scheduled_for),

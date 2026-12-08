@@ -499,6 +499,14 @@
         </div>
         <div class="control-bar" style="margin-top:12px;">
           <div class="ctrl-group" style="grid-column:1/-1;">
+            <button class="btn btn-ok" id="runDeviceAgentButton" type="button" onclick="runDeviceAgentNow()">
+              افحص الجدول وشغّل مختبرات المحاضرات الآن
+            </button>
+            <div id="runDeviceAgentReport" class="assistant-message agent" aria-live="polite">
+              يفحص المحاضرات الجارية والقريبة خلال 15 دقيقة. الإيقاظ يستخدم Wake-on-LAN؛ يحتاج البوابة المحلية إلى الاتصال والإعداد.
+            </div>
+          </div>
+          <div class="ctrl-group" style="grid-column:1/-1;">
             <label for="assistantQuestion">سؤالك للمساعد</label>
             <textarea id="assistantQuestion" rows="3" maxlength="2000" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:12px;" placeholder="مثال: ما حالة مختبر C1 وما أقرب محاضرة له؟"></textarea>
             <button class="btn btn-ok" id="assistantAskButton" type="button" onclick="askDeviceAssistant()">اسأل المساعد</button>
@@ -962,6 +970,109 @@
       ], data.events, 'لا توجد سجلات أجهزة بعد.');
     } catch (error) {
       document.getElementById('deviceStatusTable').innerText = error.message;
+    }
+  }
+
+  function waitFor(ms) {
+    return new Promise(resolve => window.setTimeout(resolve, ms));
+  }
+
+  async function runDeviceAgentNow() {
+    if (!adminState.authenticated) return;
+    const button = document.getElementById('runDeviceAgentButton');
+    const report = document.getElementById('runDeviceAgentReport');
+    button.disabled = true;
+    report.innerText = 'يفحص جدول اليوم ويرسل أوامر الإيقاظ المسموح بها...';
+    try {
+      const response = await fetch('/api/admin/run-now', {
+        method: 'POST',
+        headers: writeHeaders(),
+        body: JSON.stringify({})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر تشغيل فحص الجدول.');
+
+      let latestOverview = null;
+      let matchingCommands = [];
+      if (data.queued_command_count > 0) {
+        const runMinute = Date.parse(data.evaluated_at);
+        for (let attempt = 0; attempt < 17; attempt += 1) {
+          await waitFor(4000);
+          const devicesResponse = await fetch('/api/admin/devices');
+          const devicesData = await devicesResponse.json();
+          if (!devicesResponse.ok) {
+            throw new Error(devicesData.error || 'تعذر قراءة نتيجة الأوامر.');
+          }
+          latestOverview = devicesData;
+          matchingCommands = devicesData.commands.filter(command => {
+            const scheduledAt = Date.parse(command.scheduled_for);
+            return command.action === 'wake'
+              && data.queued_labs.includes(command.lab_id)
+              && Math.abs(scheduledAt - runMinute) < 60000;
+          });
+          const terminal = new Set(['completed', 'failed', 'skipped']);
+          if (
+            matchingCommands.length >= data.queued_command_count
+            && matchingCommands.every(command => terminal.has(command.status))
+          ) break;
+        }
+      }
+
+      if (!latestOverview) {
+        const devicesResponse = await fetch('/api/admin/devices');
+        latestOverview = await devicesResponse.json();
+        if (!devicesResponse.ok) {
+          throw new Error(latestOverview.error || 'تعذر قراءة حالة الأجهزة.');
+        }
+      }
+      await refreshDevicePanel();
+
+      const currentOnline = latestOverview.devices.filter(device =>
+        device.device_type === 'windows' && device.online
+      );
+      const onlineLabs = [...new Set(currentOnline.map(device => device.lab_id))];
+      const previousOnline = new Set(data.online_windows_before);
+      const newlyOnline = currentOnline.filter(device => !previousOnline.has(device.device_id));
+      const completed = matchingCommands.filter(command => command.status === 'completed').length;
+      const failed = matchingCommands.filter(command => command.status === 'failed').length;
+      const skipped = matchingCommands.filter(command => command.status === 'skipped').length;
+      const pending = Math.max(0, data.queued_command_count - completed - failed - skipped);
+      const sentTargets = matchingCommands.reduce((total, command) => {
+        const match = command.result.match(/sent to (\d+) configured workstation/);
+        return total + (match ? Number(match[1]) : 0);
+      }, 0);
+      const activeLabs = data.active_labs.length
+        ? data.active_labs.join('، ')
+        : 'لا توجد محاضرات جارية';
+      const upcomingLabs = data.wake_labs.length
+        ? data.wake_labs.join('، ')
+        : 'لا توجد محاضرات تبدأ خلال 15 دقيقة';
+      const lines = [
+        `فحص ${data.day_arabic} عند ${new Date(data.evaluated_at).toLocaleTimeString('ar-JO', {hour: '2-digit', minute: '2-digit'})}.`,
+        `محاضرات جارية: ${activeLabs}. محاضرات قريبة: ${upcomingLabs}.`,
+        `أوامر البوابة: ${completed} اكتملت، ${failed} فشلت، ${skipped} تخطّت، ${pending} بانتظار رد البوابة؛ أُرسل Wake-on-LAN إلى ${sentTargets} جهازاً مُعدّاً.`,
+        `مختبرات فيها وكيل Windows مستجيب: ${onlineLabs.length}${onlineLabs.length ? ` (${onlineLabs.join('، ')})` : ''}. أجهزة Windows ذات نبضة حديثة: ${currentOnline.length}; ظهرت بعد الطلب: ${newlyOnline.length}. النبضة تؤكد اتصال الوكيل فقط، وليس أن الإقلاع سببه هذا الطلب.`,
+        `المكيفات والشاشات: التحكم والرصد غير مدمجين، لذلك حالتها غير معروفة. مواصفات النموذج تفترض ${data.modeled_equipment_counts.pcs} حاسوباً و${data.modeled_equipment_counts.air_conditioners} مكيفاً و${data.modeled_equipment_counts.displays} شاشة للمختبرات النشطة/القريبة؛ ليست أعداد تشغيل مؤكدة.`,
+        `التكلفة النموذجية: ${data.estimated_active_jod_per_hour.toFixed(3)} دينار/ساعة للمختبرات النشطة/القريبة؛ ليست تكلفة فعلية. ${data.cost_basis}`,
+        'الفاتورة النهائية الفعلية غير متاحة دون عداد كهرباء ومدة استهلاك مقاسة.',
+        `التوفير المحتمل للنموذج: حتى ${data.estimated_idle_saving_jod_per_hour.toFixed(3)} دينار/ساعة عند تطبيق سياسة السكون على المختبرات الخالية؛ يتطلب التحكم الفعلي بالأجهزة والتكييف والشاشات.`,
+        data.idle_labs.length
+          ? `للتوفير: تجميع المحاضرات في ${data.idle_labs.length} مختبراً أقل استخداماً، وإبقاء المختبرات الخالية على السكون بعد التحقق من الجدول والجلسات.`
+          : 'للتوفير: أضف عدادات طاقة وربطاً فعلياً للمكيفات والشاشات؛ عندها يمكن حساب التكلفة الحقيقية بدلاً من التقدير.'
+      ];
+      if (data.not_queued_labs.length) {
+        const reason = data.control_ready
+          ? 'البوابة غير متصلة حديثاً أو يوجد أمر مكرر.'
+          : 'DEVICE_AGENT_TOKEN غير مضبوط في Render.';
+        lines.push(`لم يُجدول أمر للمختبرات ${data.not_queued_labs.join('، ')}: ${reason}`);
+      }
+      report.innerText = lines.join('\n');
+      showError('');
+    } catch (error) {
+      report.innerText = `تعذر إكمال الفحص أو التقرير: ${error.message}`;
+      showError(error.message);
+    } finally {
+      button.disabled = false;
     }
   }
 

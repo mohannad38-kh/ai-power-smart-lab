@@ -7,7 +7,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import app as application
-from src.device_control import validate_command_schedule
+from src.device_control import build_run_now_plan, validate_command_schedule
 
 
 JORDAN_TZ = ZoneInfo("Asia/Amman")
@@ -149,6 +149,104 @@ class DeviceControlApiTests(unittest.TestCase):
             validate_command_schedule("windows_update", "C1", at(16, 30), schedule)
         )
         self.assertIsNotNone(validate_command_schedule("shell", "C1", at(16, 30), schedule))
+
+    def test_run_now_plan_detects_active_and_fifteen_minute_prep_labs(self):
+        schedule = {
+            "times": ["08:30", "09:00", "09:30"],
+            "days": {
+                "Wednesday": {
+                    "C1": [1, 0, 0],
+                    "C2": [0, 1, 0],
+                    "C3": [0, 0, 1],
+                },
+            },
+        }
+        now = datetime(2026, 12, 9, 8, 45, tzinfo=JORDAN_TZ)
+
+        plan = build_run_now_plan(schedule, now)
+
+        self.assertEqual(plan["active_labs"], ["C1"])
+        self.assertEqual(plan["wake_labs"], ["C2"])
+        self.assertIn("C3", plan["idle_labs"])
+
+    def test_run_now_requires_admin_and_queues_only_scheduled_labs(self):
+        self.assertEqual(self.client.post("/api/admin/run-now", json={}).status_code, 401)
+        headers = self.login()
+        schedule = {
+            "times": ["08:30", "09:00", "09:30"],
+            "days": {
+                "Wednesday": {
+                    "C1": [1, 0, 0],
+                    "C2": [0, 1, 0],
+                    "C3": [0, 0, 1],
+                },
+            },
+        }
+        overview = {
+            "devices": [
+                {
+                    "device_id": "C1-PC01",
+                    "device_type": "windows",
+                    "lab_id": "C1",
+                    "online": True,
+                },
+            ],
+        }
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                fixed = cls(2026, 12, 9, 8, 45, tzinfo=JORDAN_TZ)
+                return fixed if tz is None else fixed.astimezone(tz)
+
+        with (
+            patch.object(application, "datetime", FixedDateTime),
+            patch.object(application, "load_schedule", return_value=schedule),
+            patch.object(application, "load_device_overview", return_value=overview),
+            patch.object(application, "create_device_commands", side_effect=[1, 1]) as create,
+            patch.dict(os.environ, {"DEVICE_AGENT_TOKEN": "x" * 40}),
+        ):
+            response = self.client.post(
+                "/api/admin/run-now",
+                json={},
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()
+        self.assertEqual(result["active_labs"], ["C1"])
+        self.assertEqual(result["wake_labs"], ["C2"])
+        self.assertEqual(result["queued_labs"], ["C1", "C2"])
+        self.assertEqual(result["queued_command_count"], 2)
+        self.assertEqual(result["modeled_equipment_counts"]["pcs"], 60)
+        self.assertEqual(create.call_count, 2)
+
+    def test_run_now_does_not_queue_commands_without_device_master_token(self):
+        headers = self.login()
+        schedule = {
+            "times": ["08:30"],
+            "days": {"Wednesday": {"C1": [1]}},
+        }
+        with (
+            patch.object(application, "datetime") as mock_datetime,
+            patch.object(application, "load_schedule", return_value=schedule),
+            patch.object(application, "load_device_overview", return_value={"devices": []}),
+            patch.object(application, "create_device_commands") as create,
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            mock_datetime.now.return_value = datetime(
+                2026, 12, 9, 8, 45, tzinfo=JORDAN_TZ
+            )
+            response = self.client.post(
+                "/api/admin/run-now",
+                json={},
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.get_json()["control_ready"])
+        self.assertEqual(response.get_json()["not_queued_labs"], ["C1"])
+        create.assert_not_called()
 
     def test_admin_schedules_wake_only_for_a_real_fifteen_minute_window(self):
         headers = self.login()

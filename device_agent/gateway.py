@@ -23,6 +23,7 @@ if __package__:
         poll_device_commands,
         report_command_result,
         report_device_heartbeat,
+        lecture_active,
         wake_events,
     )
 else:
@@ -32,6 +33,7 @@ else:
         poll_device_commands,
         report_command_result,
         report_device_heartbeat,
+        lecture_active,
         wake_events,
     )
 
@@ -182,8 +184,11 @@ def process_remote_commands(config: dict, schedule: dict) -> int:
                 wake_lab
                 for wake_lab, _, _ in wake_events(schedule, now)
             }
-            if lab_id not in scheduled_labs:
-                raise ValueError("Wake command is outside the local 15-minute lecture window.")
+            if (
+                lab_id not in scheduled_labs
+                and not lecture_active(schedule, lab_id, now)
+            ):
+                raise ValueError("Wake command is outside an active lecture or the local 15-minute preparation window.")
             if config.get("enable_wake_on_lan") is not True:
                 raise RuntimeError("Wake-on-LAN is disabled in local gateway configuration.")
             targets = [device for device in config["devices"] if device["lab_id"] == lab_id]
@@ -191,6 +196,10 @@ def process_remote_commands(config: dict, schedule: dict) -> int:
                 raise ValueError("No locally configured MAC addresses exist for this lab.")
             for device in targets:
                 send_magic_packet(device["mac"], config.get("broadcast_address", "255.255.255.255"))
+            result = (
+                f"Wake-on-LAN packets sent to {len(targets)} configured workstation(s); "
+                "physical power-on is not confirmed."
+            )
             logging.info("Executed scheduled wake for %s (%s endpoint(s)).", lab_id, len(targets))
         except (OSError, RuntimeError, ValueError) as error:
             status = "failed"

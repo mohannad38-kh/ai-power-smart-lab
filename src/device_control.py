@@ -89,6 +89,36 @@ def validate_command_schedule(
     return None
 
 
+def build_run_now_plan(schedule: dict, now: datetime | None = None) -> dict:
+    local_now = (now or datetime.now(JORDAN_TZ)).astimezone(JORDAN_TZ)
+    day = DAY_NAMES[local_now.weekday()]
+    minute_of_day = local_now.hour * 60 + local_now.minute
+    active_labs = []
+    wake_labs = []
+    idle_labs = []
+
+    for lab_id in LAB_IDS:
+        intervals = _intervals_for_day(schedule, day, lab_id)
+        if any(start <= minute_of_day < end for start, end in intervals):
+            active_labs.append(lab_id)
+        elif any(
+            start - 15 <= minute_of_day < start
+            for start, _ in intervals
+        ):
+            wake_labs.append(lab_id)
+        else:
+            idle_labs.append(lab_id)
+
+    return {
+        "evaluated_at": local_now.isoformat(),
+        "day": day,
+        "day_arabic": ARABIC_DAYS[day],
+        "active_labs": active_labs,
+        "wake_labs": wake_labs,
+        "idle_labs": idle_labs,
+    }
+
+
 def generate_admin_assistant_reply(
     question: str,
     schedule: dict,
