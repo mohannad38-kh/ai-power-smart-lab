@@ -1,0 +1,22 @@
+[Unit]
+Description=AiPower campus Wake-on-LAN gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aipower
+Group=aipower
+WorkingDirectory=/opt/aipower/device_agent
+ExecStart=/usr/bin/python3 /opt/aipower/device_agent/gateway.py --config /etc/aipower/gateway.json
+Restart=on-failure
+RestartSec=10
+StateDirectory=aipower
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aipower
+
+[Install]
+WantedBy=multi-user.target

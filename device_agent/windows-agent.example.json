@@ -1,0 +1,9 @@
+{
+  "schedule_url": "https://YOUR-RENDER-SERVICE.onrender.com/api/schedule",
+  "lab_id": "C1",
+  "workday_end": "16:30",
+  "poll_seconds": 60,
+  "enable_power_actions": false,
+  "enable_windows_updates": false,
+  "state_file": "C:\\ProgramData\\AiPower\\agent-state.json"
+}

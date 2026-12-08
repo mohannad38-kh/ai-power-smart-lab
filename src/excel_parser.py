@@ -14,8 +14,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, time
 
 import openpyxl
-from src.config import EXCEL_MATRIX_PATH, TIME_SLOTS
-from src.config import LAB_IDS
+from src.config import EXCEL_MATRIX_PATH, LAB_IDS, TIME_SLOTS
 
 DARK_STYLE_IDS = {"2", "3", "4", "5"}
 COLS = ["B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q"]

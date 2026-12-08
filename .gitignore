@@ -6,6 +6,11 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+device_agent/gateway.json
+device_agent/windows-agent.json
+device_agent/gateway-state.sqlite3
+device_agent/agent-state.json
+device_agent/*.log
 venv/
 .venv/
 .vscode/

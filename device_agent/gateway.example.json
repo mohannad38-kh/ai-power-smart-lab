@@ -1,0 +1,8 @@
+{
+  "schedule_url": "https://YOUR-RENDER-SERVICE.onrender.com/api/schedule",
+  "enable_wake_on_lan": false,
+  "broadcast_address": "255.255.255.255",
+  "poll_seconds": 30,
+  "retry_seconds": 60,
+  "devices": []
+}
