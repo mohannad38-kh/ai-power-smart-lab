@@ -117,6 +117,26 @@ def toggle_schedule_slot(day: str, lab_id: str, slot_idx: int) -> int:
             return int(row["occupied"])
 
 
+def save_schedule(schedule: dict) -> None:
+    rows = [
+        (day, lab_id, idx, bool(value))
+        for day, labs in schedule["days"].items()
+        for lab_id, slots in labs.items()
+        for idx, value in enumerate(slots)
+    ]
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO schedule_slots (day, lab_id, slot_idx, occupied)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (day, lab_id, slot_idx)
+                DO UPDATE SET occupied = EXCLUDED.occupied
+                """,
+                rows,
+            )
+
+
 def save_decision(
     action_key: str,
     lab_id: str,
@@ -216,23 +236,9 @@ def load_run_summary() -> tuple[dict, list]:
     return summary, audit_logs
 
 
-def reset_run(default_schedule: dict) -> None:
+def reset_run() -> None:
     with _connect() as conn:
         with conn.cursor() as cur:
-            cur.executemany(
-                """
-                INSERT INTO schedule_slots (day, lab_id, slot_idx, occupied)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (day, lab_id, slot_idx)
-                DO UPDATE SET occupied = EXCLUDED.occupied
-                """,
-                (
-                    (day, lab_id, idx, bool(value))
-                    for day, labs in default_schedule["days"].items()
-                    for lab_id, slots in labs.items()
-                    for idx, value in enumerate(slots)
-                ),
-            )
             cur.execute(
                 "UPDATE app_state SET active_run_id = %s WHERE id = 1",
                 (uuid4(),),

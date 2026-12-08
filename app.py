@@ -20,10 +20,11 @@ from src.database import (
     load_run_summary,
     load_schedule,
     reset_run,
+    save_schedule,
     save_decision,
     toggle_schedule_slot,
 )
-from src.excel_parser import load_schedule_from_excel
+from src.excel_parser import load_schedule_from_excel, parse_interval_schedule
 
 app = Flask(__name__, static_folder=str(PROJECT_ROOT / "static"))
 secret_key = os.getenv("SECRET_KEY", "").strip()
@@ -35,12 +36,12 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.getenv("APP_ENV") == "production",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
-    MAX_CONTENT_LENGTH=64 * 1024,
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
 
 VALID_DAYS = {"Sunday", "Monday", "Tuesday", "Wednesday"}
 DEFAULT_SCHEDULE = load_schedule_from_excel()
-WRITE_ENDPOINTS = {"api_toggle_slot", "api_approve", "api_reset", "api_logout"}
+WRITE_ENDPOINTS = {"api_toggle_slot", "api_import_schedule", "api_approve", "api_reset", "api_logout"}
 
 
 def request_body():
@@ -155,6 +156,19 @@ def api_toggle_slot():
     return jsonify({"ok": True, "value": value})
 
 
+@app.route("/api/schedule/import", methods=["POST"])
+def api_import_schedule():
+    uploaded_file = request.files.get("schedule")
+    if uploaded_file is None or not uploaded_file.filename:
+        return jsonify({"ok": False, "error": "اختر ملف CSV أو Excel أولاً."}), 400
+    try:
+        schedule = parse_interval_schedule(uploaded_file.filename, uploaded_file.read())
+    except ValueError as error:
+        return jsonify({"ok": False, "error": str(error)}), 400
+    save_schedule(schedule)
+    return jsonify({"ok": True, "imported": True})
+
+
 def parse_evaluation_input(body: dict):
     day = body.get("day", "Sunday")
     time_str = str(body.get("time", "08:15")).strip()
@@ -232,7 +246,7 @@ def api_approve():
 
 @app.route("/api/reset", methods=["POST"])
 def api_reset():
-    reset_run(DEFAULT_SCHEDULE)
+    reset_run()
     return jsonify({"ok": True})
 
 

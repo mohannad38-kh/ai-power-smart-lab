@@ -489,6 +489,12 @@
     <div class="card" style="overflow-x:auto;">
       <h2>مصفوفة الجدول (انقر على أي خلية لتغييرها من فراغ إلى محاضرة أو العكس)</h2>
       <p style="font-size:0.86rem;color:var(--muted);margin-top:-8px;">هذه البيانات مستخرجة آلياً من ألوان الخلايا في ملف الإكسل المعتمد. أي تعديل هنا ينعكس فوراً على قرارات الوكيل.</p>
+      <div id="scheduleUploadPanel" hidden style="margin:14px 0;">
+        <label for="scheduleFile">استيراد جدول محاضرات (CSV أو Excel)</label>
+        <input id="scheduleFile" type="file" accept=".csv,.xlsx">
+        <button class="btn" type="button" onclick="uploadSchedule()">استيراد الجدول</button>
+        <span style="font-size:.82rem;color:var(--muted);">الأعمدة: اليوم، المختبر، بداية المحاضرة، نهاية المحاضرة. الاستيراد يستبدل الجدول الحالي.</span>
+      </div>
       <div id="matrixTable"></div>
     </div>
   </div>
@@ -617,6 +623,7 @@
     document.getElementById('logoutButton').hidden = !data.authenticated;
     document.getElementById('resetButton').disabled = !data.authenticated;
     document.getElementById('resetButton').title = data.authenticated ? '' : 'دخول المشرف مطلوب';
+    document.getElementById('scheduleUploadPanel').hidden = !data.authenticated;
     document.getElementById('accessNotice').innerText = data.authenticated
       ? 'تم تسجيل دخول المشرف؛ يمكنك تعديل الجدول واتخاذ قرارات المحاكاة.'
       : 'المشاهدة عامة؛ يلزم دخول المشرف لتعديل الجدول أو اعتماد المقترحات.';
@@ -666,6 +673,32 @@
       return;
     }
     showError('');
+    await fetchSchedule();
+    await evaluateAgent();
+  }
+
+  async function uploadSchedule() {
+    if (!adminState.authenticated) return;
+    const input = document.getElementById('scheduleFile');
+    const file = input.files[0];
+    if (!file) {
+      showError('اختر ملف CSV أو Excel أولاً.');
+      return;
+    }
+    const formData = new FormData();
+    formData.append('schedule', file);
+    const response = await fetch('/api/schedule/import', {
+      method: 'POST',
+      headers: {'X-CSRF-Token': adminState.csrf_token},
+      body: formData
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showError(data.error || 'تعذر استيراد الجدول.');
+      return;
+    }
+    input.value = '';
+    showError('تم استيراد الجدول وحفظه.');
     await fetchSchedule();
     await evaluateAgent();
   }
