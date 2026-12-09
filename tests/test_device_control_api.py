@@ -248,6 +248,70 @@ class DeviceControlApiTests(unittest.TestCase):
         self.assertEqual(response.get_json()["not_queued_labs"], ["C1"])
         create.assert_not_called()
 
+    def test_schedule_preview_uses_custom_day_and_time_without_sending_commands(self):
+        headers = self.login()
+        schedule = {
+            "times": ["08:30", "09:00", "09:30"],
+            "days": {"Sunday": {"C2": [1, 0, 0]}},
+        }
+        with (
+            patch.object(application, "load_schedule", return_value=schedule),
+            patch.object(application, "create_device_commands") as create_commands,
+            patch.object(application, "save_schedule") as save_schedule,
+        ):
+            response = self.client.post(
+                "/api/admin/schedule-preview",
+                json={
+                    "day": "Wednesday",
+                    "time": "08:15",
+                    "lectures": [
+                        {"lab_id": "C1", "start": "08:30", "end": "09:30"},
+                    ],
+                },
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()
+        self.assertEqual(result["execution"], "preview_only")
+        self.assertTrue(result["custom_schedule"])
+        self.assertEqual(result["wake_labs"], ["C1"])
+        self.assertEqual(result["active_labs"], [])
+        self.assertEqual(result["modeled_equipment_counts"]["pcs"], 30)
+        create_commands.assert_not_called()
+        save_schedule.assert_not_called()
+
+    def test_schedule_preview_rejects_overlapping_or_off_grid_lectures(self):
+        headers = self.login()
+        schedule = {"times": ["08:30", "09:00", "09:30"], "days": {}}
+        with patch.object(application, "load_schedule", return_value=schedule):
+            overlap = self.client.post(
+                "/api/admin/schedule-preview",
+                json={
+                    "day": "Wednesday",
+                    "time": "08:15",
+                    "lectures": [
+                        {"lab_id": "C1", "start": "08:30", "end": "09:30"},
+                        {"lab_id": "C1", "start": "09:00", "end": "09:30"},
+                    ],
+                },
+                headers=headers,
+            )
+            off_grid = self.client.post(
+                "/api/admin/schedule-preview",
+                json={
+                    "day": "Wednesday",
+                    "time": "08:15",
+                    "lectures": [
+                        {"lab_id": "C1", "start": "08:45", "end": "09:30"},
+                    ],
+                },
+                headers=headers,
+            )
+
+        self.assertEqual(overlap.status_code, 400)
+        self.assertEqual(off_grid.status_code, 400)
+
     def test_admin_schedules_wake_only_for_a_real_fifteen_minute_window(self):
         headers = self.login()
         schedule = {

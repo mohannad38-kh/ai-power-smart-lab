@@ -24,6 +24,62 @@ ARABIC_DAYS = {
 ALLOWED_ACTIONS = {"wake", "sleep", "shutdown", "windows_update"}
 
 
+def build_preview_schedule(
+    schedule: dict,
+    day: str,
+    lectures: list[dict],
+) -> tuple[dict, bool]:
+    if day not in DAY_NAMES:
+        raise ValueError("اختر يوماً صالحاً للمعاينة.")
+    if not isinstance(lectures, list) or len(lectures) > 100:
+        raise ValueError("قائمة المحاضرات غير صالحة.")
+    if not lectures:
+        return schedule, False
+
+    times = schedule.get("times")
+    if not isinstance(times, list) or not times:
+        raise ValueError("جدول الفترات غير متاح.")
+    start_indexes = {value: index for index, value in enumerate(times)}
+    end_indexes = {value: index for index, value in enumerate(times)}
+    last_hour, last_minute = (int(part) for part in times[-1].split(":"))
+    final_minute = last_hour * 60 + last_minute + 30
+    end_indexes[f"{final_minute // 60:02d}:{final_minute % 60:02d}"] = len(times)
+
+    slots_by_lab = {lab_id: [0] * len(times) for lab_id in LAB_IDS}
+    for lecture in lectures:
+        if not isinstance(lecture, dict):
+            raise ValueError("بيانات إحدى المحاضرات غير صالحة.")
+        lab_id = lecture.get("lab_id")
+        start_time = lecture.get("start")
+        end_time = lecture.get("end")
+        if not isinstance(lab_id, str) or lab_id not in LAB_IDS:
+            raise ValueError("اختر مختبراً صالحاً لكل محاضرة.")
+        if (
+            not isinstance(start_time, str)
+            or not isinstance(end_time, str)
+            or start_time not in start_indexes
+            or end_time not in end_indexes
+        ):
+            raise ValueError("أوقات المحاضرات يجب أن تكون ضمن الجدول وبفواصل نصف ساعة.")
+        start_index = start_indexes[start_time]
+        end_index = end_indexes[end_time]
+        if end_index <= start_index:
+            raise ValueError("يجب أن يكون انتهاء المحاضرة بعد بدايتها.")
+        lab_slots = slots_by_lab[lab_id]
+        if any(lab_slots[start_index:end_index]):
+            raise ValueError(f"يوجد تداخل في محاضرات المختبر {lab_id}.")
+        lab_slots[start_index:end_index] = [1] * (end_index - start_index)
+
+    preview_schedule = {
+        **schedule,
+        "days": {
+            **schedule.get("days", {}),
+            day: slots_by_lab,
+        },
+    }
+    return preview_schedule, True
+
+
 def _intervals_for_day(schedule: dict, day: str, lab_id: str) -> list[tuple[int, int]]:
     slots = schedule.get("days", {}).get(day, {}).get(lab_id, [])
     times = schedule.get("times", [])

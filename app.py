@@ -36,7 +36,9 @@ from src.database import (
 )
 from src.device_control import (
     ALLOWED_ACTIONS,
+    DAY_NAMES,
     JORDAN_TZ,
+    build_preview_schedule,
     build_run_now_plan,
     generate_admin_assistant_reply,
     validate_command_schedule,
@@ -68,6 +70,7 @@ WRITE_ENDPOINTS = {
     "api_admin_assistant",
     "api_admin_device_commands",
     "api_admin_run_now",
+    "api_admin_schedule_preview",
 }
 ADMIN_READ_ENDPOINTS = {"api_admin_devices"}
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
@@ -291,6 +294,84 @@ def api_admin_run_now():
         ),
         "cost_basis": "تقدير نموذجي حسب مواصفات وقدرات افتراضية، وليس قراءة عداد كهرباء.",
         "unsupported_equipment": ["air_conditioners", "displays"],
+    })
+
+
+@app.route("/api/admin/schedule-preview", methods=["POST"])
+def api_admin_schedule_preview():
+    body = request_body()
+    day = body.get("day")
+    time_value = body.get("time")
+    lectures = body.get("lectures", [])
+    if day not in DAY_NAMES or not isinstance(time_value, str):
+        return jsonify({"ok": False, "error": "اختر اليوم والساعة للمعاينة."}), 400
+    try:
+        hour_text, minute_text = time_value.split(":")
+        hour, minute = int(hour_text), int(minute_text)
+        if (
+            len(hour_text) != 2
+            or len(minute_text) != 2
+            or not 0 <= hour < 24
+            or not 0 <= minute < 60
+        ):
+            raise ValueError
+    except ValueError:
+        return jsonify({"ok": False, "error": "صيغة الساعة غير صالحة."}), 400
+
+    try:
+        schedule, custom_schedule = build_preview_schedule(
+            load_schedule(),
+            day,
+            lectures,
+        )
+    except ValueError as error:
+        return jsonify({"ok": False, "error": str(error)}), 400
+
+    now = datetime.now(JORDAN_TZ)
+    days_until = (DAY_NAMES.index(day) - now.weekday()) % len(DAY_NAMES)
+    preview_at = now.replace(
+        hour=hour,
+        minute=minute,
+        second=0,
+        microsecond=0,
+    ) + timedelta(days=days_until)
+    plan = build_run_now_plan(schedule, preview_at)
+    scheduled_labs = plan["active_labs"] + plan["wake_labs"]
+    modeled_equipment = [get_lab_specs(lab_id) for lab_id in scheduled_labs]
+    modeled_kw = round(
+        sum(
+            calculate_lab_power_kw(lab_id, pcs_on=True, ac_ratio=1.0, tv_on=True)
+            for lab_id in scheduled_labs
+        ),
+        2,
+    )
+    potential_idle_saving_kw = round(
+        sum(
+            max(
+                0.0,
+                calculate_lab_power_kw(lab_id, pcs_on=True, ac_ratio=1.0, tv_on=True)
+                - calculate_lab_power_kw(lab_id, pcs_on=False, ac_ratio=0.0, tv_on=False),
+            )
+            for lab_id in plan["idle_labs"]
+        ),
+        2,
+    )
+
+    return jsonify({
+        "ok": True,
+        **plan,
+        "custom_schedule": custom_schedule,
+        "modeled_equipment_counts": {
+            "pcs": sum(specs["pcs_count"] for specs in modeled_equipment),
+            "air_conditioners": sum(specs["ac_units"] for specs in modeled_equipment),
+            "displays": sum(specs["smart_tvs"] for specs in modeled_equipment),
+        },
+        "estimated_active_jod_per_hour": round(modeled_kw * TARIFF_JOD_PER_KWH, 3),
+        "estimated_idle_saving_jod_per_hour": round(
+            potential_idle_saving_kw * TARIFF_JOD_PER_KWH,
+            3,
+        ),
+        "execution": "preview_only",
     })
 
 

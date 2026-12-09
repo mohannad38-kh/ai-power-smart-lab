@@ -373,6 +373,8 @@
     .assistant-message.agent { border-right: 4px solid var(--emerald); }
     .device-table-wrap { overflow-x: auto; margin: 12px 0; }
     .device-table-wrap table { min-width: 620px; }
+    .preview-lecture-row label { display: block; font-size: .82rem; font-weight: 700; color: var(--muted); }
+    .preview-lecture-row input { width: 100%; padding: 9px 12px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--surface-soft); color: var(--ink); }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
     }
@@ -499,11 +501,46 @@
         </div>
         <div class="control-bar" style="margin-top:12px;">
           <div class="ctrl-group" style="grid-column:1/-1;">
+            <h3 style="margin:0;">معاينة يوم ووقت ومحاضرات من اختيارك</h3>
+            <p style="font-size:.84rem;color:var(--muted);margin:0;">
+              المعاينة لا تحفظ الجدول ولا ترسل أوامر للأجهزة. إذا أضفت محاضرات مخصصة فستُستخدم لهذه المعاينة فقط؛ اتركها فارغة لاستخدام جدول Neon.
+            </p>
+          </div>
+          <div class="ctrl-group">
+            <label for="schedulePreviewDay">اليوم</label>
+            <select id="schedulePreviewDay">
+              <option value="Sunday">الأحد</option>
+              <option value="Monday">الإثنين</option>
+              <option value="Tuesday">الثلاثاء</option>
+              <option value="Wednesday">الأربعاء</option>
+              <option value="Thursday">الخميس</option>
+              <option value="Friday">الجمعة</option>
+              <option value="Saturday">السبت</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
+            <label for="schedulePreviewTime">ساعة الفحص (توقيت عمّان)</label>
+            <input id="schedulePreviewTime" type="time" value="08:15" style="width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:12px;">
+          </div>
+          <div class="ctrl-group" style="grid-column:1/-1;">
+            <label>أوقات المحاضرات المخصصة للمعاينة (اختياري، بفواصل 30 دقيقة)</label>
+            <div id="schedulePreviewLectures"></div>
+            <button class="btn" type="button" onclick="addSchedulePreviewLecture()">إضافة محاضرة للمعاينة</button>
+          </div>
+          <div class="ctrl-group" style="grid-column:1/-1;">
+            <button class="btn btn-ok" id="schedulePreviewButton" type="button" onclick="previewSelectedSchedule()">
+              اعرض معاينة الجدول
+            </button>
+            <div id="schedulePreviewReport" class="assistant-message agent" aria-live="polite">
+              اختر اليوم والساعة، ويمكنك إضافة محاضرات مخصصة قبل عرض المعاينة.
+            </div>
+          </div>
+          <div class="ctrl-group" style="grid-column:1/-1;">
             <button class="btn btn-ok" id="runDeviceAgentButton" type="button" onclick="runDeviceAgentNow()">
-              افحص الجدول وشغّل مختبرات المحاضرات الآن
+              تشغيل فعلي حسب جدول Neon الحالي
             </button>
             <div id="runDeviceAgentReport" class="assistant-message agent" aria-live="polite">
-              يفحص المحاضرات الجارية والقريبة خلال 15 دقيقة. الإيقاظ يستخدم Wake-on-LAN؛ يحتاج البوابة المحلية إلى الاتصال والإعداد.
+              هذا الزر يرسل أوامر Wake-on-LAN للمختبرات التي لديها محاضرة جارية أو تبدأ خلال 15 دقيقة. يحتاج بوابة محلية متصلة ومفعّلة.
             </div>
           </div>
           <div class="ctrl-group" style="grid-column:1/-1;">
@@ -977,6 +1014,112 @@
     return new Promise(resolve => window.setTimeout(resolve, ms));
   }
 
+  const previewLabIds = [
+    'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C10', 'C11', 'C12', 'C14',
+    'C15', 'C16', 'C17', 'C18', 'C19', 'C20', 'C21', 'C22', 'C23', 'C24'
+  ];
+
+  function addSchedulePreviewLecture() {
+    const row = document.createElement('div');
+    row.className = 'preview-lecture-row';
+    row.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;align-items:end;margin:8px 0;';
+
+    const labLabel = document.createElement('label');
+    labLabel.innerText = 'المختبر';
+    const labSelect = document.createElement('select');
+    labSelect.className = 'preview-lecture-lab';
+    previewLabIds.forEach(labId => {
+      const option = document.createElement('option');
+      option.value = labId;
+      option.innerText = labId;
+      labSelect.appendChild(option);
+    });
+    labLabel.appendChild(labSelect);
+
+    const startLabel = document.createElement('label');
+    startLabel.innerText = 'من';
+    const startInput = document.createElement('input');
+    startInput.className = 'preview-lecture-start';
+    startInput.type = 'time';
+    startInput.step = '1800';
+    startInput.min = '08:30';
+    startInput.max = '16:00';
+    startInput.value = '08:30';
+    startLabel.appendChild(startInput);
+
+    const endLabel = document.createElement('label');
+    endLabel.innerText = 'إلى';
+    const endInput = document.createElement('input');
+    endInput.className = 'preview-lecture-end';
+    endInput.type = 'time';
+    endInput.step = '1800';
+    endInput.min = '09:00';
+    endInput.max = '16:30';
+    endInput.value = '09:00';
+    endLabel.appendChild(endInput);
+
+    const removeButton = document.createElement('button');
+    removeButton.className = 'btn';
+    removeButton.type = 'button';
+    removeButton.innerText = 'حذف';
+    removeButton.addEventListener('click', () => row.remove());
+
+    row.append(labLabel, startLabel, endLabel, removeButton);
+    document.getElementById('schedulePreviewLectures').appendChild(row);
+  }
+
+  async function previewSelectedSchedule() {
+    if (!adminState.authenticated) return;
+    const button = document.getElementById('schedulePreviewButton');
+    const report = document.getElementById('schedulePreviewReport');
+    const day = document.getElementById('schedulePreviewDay').value;
+    const time = document.getElementById('schedulePreviewTime').value;
+    if (!time) {
+      showError('اختر ساعة المعاينة.');
+      return;
+    }
+
+    const lectures = [...document.querySelectorAll('.preview-lecture-row')].map(row => ({
+      lab_id: row.querySelector('.preview-lecture-lab').value,
+      start: row.querySelector('.preview-lecture-start').value,
+      end: row.querySelector('.preview-lecture-end').value
+    }));
+    button.disabled = true;
+    report.innerText = 'جارٍ إعداد المعاينة حسب اليوم والساعة المحددين...';
+    try {
+      const response = await fetch('/api/admin/schedule-preview', {
+        method: 'POST',
+        headers: writeHeaders(),
+        body: JSON.stringify({day, time, lectures})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذرت معاينة الجدول.');
+
+      const activeLabs = data.active_labs.length
+        ? data.active_labs.join('، ')
+        : 'لا توجد محاضرات جارية';
+      const upcomingLabs = data.wake_labs.length
+        ? data.wake_labs.join('، ')
+        : 'لا توجد محاضرات تبدأ خلال 15 دقيقة';
+      const dayLabel = document.getElementById('schedulePreviewDay')
+        .selectedOptions[0].textContent;
+      report.innerText = [
+        `معاينة ${dayLabel} عند ${time} بتوقيت عمّان — ${data.custom_schedule ? 'محاضرات مخصصة مؤقتة' : 'جدول Neon المحفوظ'}.`,
+        `محاضرات جارية: ${activeLabs}. محاضرات تبدأ خلال 15 دقيقة: ${upcomingLabs}.`,
+        `مختبرات بلا محاضرة في هذا الوقت: ${data.idle_labs.length}.`,
+        `تقدير المختبرات النشطة/القريبة: ${data.modeled_equipment_counts.pcs} حاسوباً و${data.modeled_equipment_counts.air_conditioners} مكيفاً و${data.modeled_equipment_counts.displays} شاشة حسب مواصفات افتراضية، وليس رصداً فعلياً.`,
+        `التكلفة النموذجية: ${data.estimated_active_jod_per_hour.toFixed(3)} دينار/ساعة. التوفير النظري للمختبرات الخالية: ${data.estimated_idle_saving_jod_per_hour.toFixed(3)} دينار/ساعة.`,
+        'هذه معاينة فقط: لم يُحفظ الجدول ولم تُرسل أي أوامر للأجهزة.'
+      ].join('\n');
+      showError('');
+    } catch (error) {
+      report.innerText = `تعذرت المعاينة: ${error.message}`;
+      showError(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function runDeviceAgentNow() {
     if (!adminState.authenticated) return;
     const button = document.getElementById('runDeviceAgentButton');
@@ -1131,6 +1274,18 @@
   }
 
   async function initializePage() {
+    const jordanDay = new Intl.DateTimeFormat('en-US', {
+      weekday: 'long',
+      timeZone: 'Asia/Amman'
+    }).format(new Date());
+    const jordanTime = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'Asia/Amman'
+    }).format(new Date());
+    document.getElementById('schedulePreviewDay').value = jordanDay;
+    document.getElementById('schedulePreviewTime').value = jordanTime;
     await refreshSession();
     await fetchSchedule();
     await evaluateAgent();
